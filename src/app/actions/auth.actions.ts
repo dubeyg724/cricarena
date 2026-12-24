@@ -8,8 +8,11 @@ import { isSafeRedirectPath } from "@/lib/auth/rbac";
 import { assertSuperAdminAction } from "@/lib/auth/session";
 import {
   buildPhoneAuthEmail,
+  buildPlayerCodeAuthEmail,
+  isPlayerCode,
   normalizeOptionalEmail,
   normalizePhoneNumber,
+  normalizePlayerCode,
 } from "@/lib/phone";
 import {
   approveAccountRequestSchema,
@@ -80,8 +83,10 @@ export async function signInAction(input: unknown): Promise<ActionResult<{ redir
 
   const rawIdentifier = parsed.data.identifier.trim();
   const isEmail = rawIdentifier.includes("@");
+  const isCode = !isEmail && isPlayerCode(rawIdentifier);
   const normalizedEmail = isEmail ? normalizeOptionalEmail(rawIdentifier) : null;
-  const normalizedPhone = !isEmail ? normalizePhoneNumber(rawIdentifier) : null;
+  const normalizedPhone = !isEmail && !isCode ? normalizePhoneNumber(rawIdentifier) : null;
+  const normalizedCode = isCode ? normalizePlayerCode(rawIdentifier) : null;
 
   let adminSupabase;
   try {
@@ -90,26 +95,122 @@ export async function signInAction(input: unknown): Promise<ActionResult<{ redir
     return { success: false, error: getErrorMessage(err) };
   }
 
-  let userQuery = adminSupabase.from("users").select("id, status, email, phone");
-  if (isEmail && normalizedEmail) {
-    userQuery = userQuery.eq("email", normalizedEmail);
-  } else if (normalizedPhone) {
-    userQuery = userQuery.eq("phone", normalizedPhone);
+  let targetUserId: string | null = null;
+  let targetStatus: AccountStatus = "active";
+
+  if (normalizedCode) {
+    const { data: playerRow, error: playerLookupErr } = await adminSupabase
+      .from("players")
+      .select("id, player_code, full_name, user_id, primary_email, primary_phone, is_active")
+      .eq("player_code", normalizedCode)
+      .maybeSingle();
+
+    if (playerLookupErr || !playerRow) {
+      return { success: false, error: "Invalid Player ID, mobile number/email, or password." };
+    }
+
+    if (playerRow.user_id) {
+      const { data: linkedUser } = await adminSupabase
+        .from("users")
+        .select("id, status")
+        .eq("id", playerRow.user_id)
+        .maybeSingle();
+      if (!linkedUser) {
+        return { success: false, error: "Invalid Player ID, mobile number/email, or password." };
+      }
+      targetUserId = linkedUser.id;
+      targetStatus = linkedUser.status as AccountStatus;
+    } else {
+      // First-time login for an active admin-created player using the default password
+      if (!playerRow.is_active) {
+        return {
+          success: false,
+          error:
+            "Your account is awaiting Super Admin approval. You will be able to sign in once approved.",
+        };
+      }
+
+      const defaultPassword = process.env.DEFAULT_PLAYER_PASSWORD ?? "12345678";
+      if (parsed.data.password !== defaultPassword) {
+        return { success: false, error: "Invalid Player ID, mobile number/email, or password." };
+      }
+
+      const contactEmail = normalizeOptionalEmail(playerRow.primary_email);
+      const contactPhone = normalizePhoneNumber(playerRow.primary_phone);
+      const authEmail =
+        contactEmail ??
+        (contactPhone
+          ? buildPhoneAuthEmail(contactPhone)
+          : buildPlayerCodeAuthEmail(playerRow.player_code));
+
+      const { data: created, error: createErr } = await adminSupabase.auth.admin.createUser({
+        email: authEmail,
+        password: defaultPassword,
+        email_confirm: true,
+        user_metadata: {
+          full_name: playerRow.full_name,
+          signup_type: "admin_player_claim",
+          contact_email: contactEmail,
+          contact_phone: contactPhone,
+        },
+      });
+
+      if (createErr || !created.user) {
+        return {
+          success: false,
+          error: friendlyContactUniqueError(
+            createErr,
+            createErr?.message || "Unable to activate player login account."
+          ),
+        };
+      }
+
+      const newUserId = created.user.id;
+      await adminSupabase.from("players").update({ user_id: newUserId }).eq("id", playerRow.id);
+
+      // Assign the restricted global 'player' role so sidebar & access match player accounts
+      const { data: playerRole } = await adminSupabase
+        .from("roles")
+        .select("id")
+        .eq("code", "player")
+        .maybeSingle();
+      if (playerRole?.id) {
+        await adminSupabase
+          .from("user_roles")
+          .upsert({ user_id: newUserId, role_id: playerRole.id }, { onConflict: "user_id,role_id" });
+      }
+
+      targetUserId = newUserId;
+      targetStatus = "active";
+    }
   } else {
-    return { success: false, error: "Enter a valid mobile number or email address." };
+    let userQuery = adminSupabase.from("users").select("id, status, email, phone");
+    if (isEmail && normalizedEmail) {
+      userQuery = userQuery.eq("email", normalizedEmail);
+    } else if (normalizedPhone) {
+      userQuery = userQuery.eq("phone", normalizedPhone);
+    } else {
+      return { success: false, error: "Enter a valid Player ID, mobile number, or email address." };
+    }
+
+    const { data: userRow, error: lookupError } = await userQuery.maybeSingle();
+    if (lookupError || !userRow) {
+      return { success: false, error: "Invalid Player ID, mobile number/email, or password." };
+    }
+    targetUserId = userRow.id;
+    targetStatus = userRow.status as AccountStatus;
   }
 
-  const { data: userRow, error: lookupError } = await userQuery.maybeSingle();
-  if (lookupError || !userRow) {
-    return { success: false, error: "Invalid mobile number/email or password." };
+  if (!targetUserId) {
+    return { success: false, error: "Invalid Player ID, mobile number/email, or password." };
   }
 
   const { data: authUserRes, error: authLookupError } = await adminSupabase.auth.admin.getUserById(
-    userRow.id
+    targetUserId
   );
   const authEmail = authUserRes?.user?.email;
   if (authLookupError || !authEmail) {
-    return { success: false, error: "Invalid mobile number/email or password." };
+    return { success: false, error: "Invalid Player ID, mobile number/email, or password." };
   }
 
   const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -118,13 +219,12 @@ export async function signInAction(input: unknown): Promise<ActionResult<{ redir
   });
 
   if (signInError) {
-    return { success: false, error: "Invalid mobile number/email or password." };
+    return { success: false, error: "Invalid Player ID, mobile number/email, or password." };
   }
 
-  const accountStatus = userRow.status as AccountStatus;
-  if (accountStatus !== "active") {
+  if (targetStatus !== "active") {
     await supabase.auth.signOut();
-    return { success: false, error: statusBlockedMessage(accountStatus) };
+    return { success: false, error: statusBlockedMessage(targetStatus) };
   }
 
   revalidatePath("/", "layout");

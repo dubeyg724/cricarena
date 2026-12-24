@@ -1,16 +1,16 @@
 import { z } from "zod";
 import { uuidSchema } from "@/domain/schemas";
-import { isValidPhoneNumber } from "@/lib/phone";
+import { isPlayerCode, isValidPhoneNumber } from "@/lib/phone";
 
 export const signInSchema = z.object({
   identifier: z
     .string()
     .trim()
-    .min(3, "Enter your registered mobile number or email address.")
+    .min(3, "Enter your Player ID, mobile number, or email address.")
     .max(160)
     .refine(
-      (value) => value.includes("@") || isValidPhoneNumber(value),
-      "Enter a valid mobile number or email address."
+      (value) => value.includes("@") || isPlayerCode(value) || isValidPhoneNumber(value),
+      "Enter a valid Player ID (e.g. CRIC-01024), mobile number, or email address."
     ),
   password: z.string().min(6, "Password must be at least 6 characters."),
   next: z.string().optional(),

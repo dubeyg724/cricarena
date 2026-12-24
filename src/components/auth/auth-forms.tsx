@@ -53,7 +53,7 @@ export function SignInForm({
 
       <div className="space-y-1.5">
         <label htmlFor="identifier" className="text-xs font-semibold text-slate-700">
-          Mobile number or email
+          Player ID, mobile number, or email
         </label>
         <input
           id="identifier"
@@ -63,7 +63,7 @@ export function SignInForm({
           value={identifier}
           onChange={(e) => setIdentifier(e.target.value)}
           disabled={disabled || pending}
-          placeholder="9876543210 or you@cricarena.in"
+          placeholder="CRIC-01024, 9876543210, or you@cricarena.in"
           className={INPUT_CLASS}
         />
       </div>

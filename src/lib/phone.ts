@@ -48,3 +48,18 @@ export function isSyntheticAuthEmail(email: string | null | undefined): boolean 
   if (!email) return false;
   return email.toLowerCase().endsWith("@players.cricarena.local");
 }
+
+const PLAYER_CODE_REGEX = /^CRIC-\d+$/i;
+
+export function isPlayerCode(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  return PLAYER_CODE_REGEX.test(raw.trim());
+}
+
+export function normalizePlayerCode(raw: string): string {
+  return raw.trim().toUpperCase();
+}
+
+export function buildPlayerCodeAuthEmail(playerCode: string): string {
+  return `player.${playerCode.trim().toLowerCase()}@players.cricarena.local`;
+}
