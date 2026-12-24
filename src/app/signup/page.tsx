@@ -22,9 +22,9 @@ export default function SignUpPage() {
           <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500 text-[#060e1a]">
             <Trophy className="h-6 w-6" />
           </div>
-          <CardTitle className="text-xl font-bold">Create your CricArena account</CardTitle>
+          <CardTitle className="text-xl font-bold">Player Sign Up</CardTitle>
           <CardDescription>
-            New accounts start as Public Viewer; admins assign tournament roles as needed
+            Submit your details to request an account. You can sign in after Super Admin approval.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

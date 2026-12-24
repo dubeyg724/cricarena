@@ -72,13 +72,13 @@ BEGIN
   END IF;
 
   -- Ensure public.users/profiles exist even if auth trigger wasn't attached before insert
-  INSERT INTO public.users (id, email, email_verified) VALUES
-    (v_super_admin_id, 'admin@cricarena.in', TRUE),
-    (v_t_admin_id, 'tadmin@cricarena.in', TRUE),
-    (v_cap_a_id, 'captain.titans@cricarena.in', TRUE),
-    (v_cap_b_id, 'captain.royals@cricarena.in', TRUE),
-    (v_scorer_id, 'scorer@cricarena.in', TRUE),
-    (v_player_user_id, 'kabir.patel@cricarena.in', TRUE)
+  INSERT INTO public.users (id, email) VALUES
+    (v_super_admin_id, 'admin@cricarena.in'),
+    (v_t_admin_id, 'tadmin@cricarena.in'),
+    (v_cap_a_id, 'captain.titans@cricarena.in'),
+    (v_cap_b_id, 'captain.royals@cricarena.in'),
+    (v_scorer_id, 'scorer@cricarena.in'),
+    (v_player_user_id, 'kabir.patel@cricarena.in')
   ON CONFLICT (id) DO NOTHING;
 
   INSERT INTO public.user_profiles (user_id, full_name, display_name, city, state) VALUES

@@ -37,7 +37,10 @@ export default async function ProfilePage() {
           <Card className="lg:col-span-2">
             <CardHeader>
               <CardTitle>Personal Details</CardTitle>
-              <CardDescription>{user.email} · Account status: {user.status}</CardDescription>
+              <CardDescription>
+                {[user.phone, user.email].filter(Boolean).join(" · ") || "No contact info"} · Account status:{" "}
+                {user.status}
+              </CardDescription>
             </CardHeader>
             <CardContent>
               <ProfileForm

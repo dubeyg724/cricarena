@@ -22,7 +22,7 @@ export function SignInForm({
   disabled?: boolean;
 }) {
   const router = useRouter();
-  const [email, setEmail] = React.useState("");
+  const [identifier, setIdentifier] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [showPassword, setShowPassword] = React.useState(false);
   const [pending, setPending] = React.useState(false);
@@ -32,13 +32,13 @@ export function SignInForm({
     e.preventDefault();
     setError(null);
     setPending(true);
-    const res = await signInAction({ email, password, next: nextPath });
+    const res = await signInAction({ identifier, password, next: nextPath });
     setPending(false);
     if (!res.success) {
       setError(res.error ?? "Unable to sign in.");
       return;
     }
-    router.push(res.data?.redirectTo ?? "/");
+    router.push(res.data?.redirectTo ?? "/dashboard");
     router.refresh();
   };
 
@@ -52,18 +52,18 @@ export function SignInForm({
       ) : null}
 
       <div className="space-y-1.5">
-        <label htmlFor="email" className="text-xs font-semibold text-slate-700">
-          Email address
+        <label htmlFor="identifier" className="text-xs font-semibold text-slate-700">
+          Mobile number or email
         </label>
         <input
-          id="email"
-          type="email"
+          id="identifier"
+          type="text"
           required
-          autoComplete="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          autoComplete="username"
+          value={identifier}
+          onChange={(e) => setIdentifier(e.target.value)}
           disabled={disabled || pending}
-          placeholder="you@cricarena.in"
+          placeholder="9876543210 or you@cricarena.in"
           className={INPUT_CLASS}
         />
       </div>
@@ -109,9 +109,9 @@ export function SignInForm({
       </Button>
 
       <p className="text-center text-xs text-slate-500">
-        New player or organizer?{" "}
+        New player?{" "}
         <Link href="/signup" className="font-semibold text-emerald-700 hover:underline">
-          Create an account
+          Request an account
         </Link>
       </p>
     </form>
@@ -119,38 +119,56 @@ export function SignInForm({
 }
 
 export function SignUpForm({ disabled }: { disabled?: boolean }) {
-  const router = useRouter();
   const [fullName, setFullName] = React.useState("");
-  const [email, setEmail] = React.useState("");
   const [phone, setPhone] = React.useState("");
   const [password, setPassword] = React.useState("");
+  const [email, setEmail] = React.useState("");
+  const [showPassword, setShowPassword] = React.useState(false);
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [confirmedMsg, setConfirmedMsg] = React.useState<string | null>(null);
+  const [submittedMsg, setSubmittedMsg] = React.useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setConfirmedMsg(null);
+    setSubmittedMsg(null);
     setPending(true);
-    const res = await signUpAction({ fullName, email, phone, password });
+    const res = await signUpAction({ fullName, phone, password, email });
     setPending(false);
 
     if (!res.success) {
-      setError(res.error ?? "Unable to create account.");
+      setError(res.error ?? "Unable to submit signup request.");
       return;
     }
 
-    if (res.data?.needsEmailConfirmation) {
-      setConfirmedMsg(
-        "Account created! Check your inbox for the verification link to activate your profile."
-      );
-      return;
-    }
-
-    router.push("/profile");
-    router.refresh();
+    setSubmittedMsg(
+      "Request sent to Super Admin for approval! Once approved, you can sign in with your mobile number and password."
+    );
+    setFullName("");
+    setPhone("");
+    setPassword("");
+    setEmail("");
   };
+
+  if (submittedMsg) {
+    return (
+      <div className="space-y-4">
+        <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+          <div className="space-y-1">
+            <p className="font-semibold">Signup request submitted</p>
+            <p>{submittedMsg}</p>
+          </div>
+        </div>
+        <Link
+          href="/login"
+          className="inline-flex h-10 w-full items-center justify-center rounded-lg bg-[#0a1628] text-sm font-semibold text-white transition-colors hover:bg-[#13233d]"
+        >
+          Go to Sign In
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -161,13 +179,6 @@ export function SignUpForm({ disabled }: { disabled?: boolean }) {
         </div>
       ) : null}
 
-      {confirmedMsg ? (
-        <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
-          <span>{confirmedMsg}</span>
-        </div>
-      ) : null}
-
       <div className="space-y-1.5">
         <label htmlFor="fullName" className="text-xs font-semibold text-slate-700">
           Full name
@@ -175,6 +186,7 @@ export function SignUpForm({ disabled }: { disabled?: boolean }) {
         <input
           id="fullName"
           required
+          autoComplete="name"
           value={fullName}
           onChange={(e) => setFullName(e.target.value)}
           disabled={disabled || pending}
@@ -184,13 +196,57 @@ export function SignUpForm({ disabled }: { disabled?: boolean }) {
       </div>
 
       <div className="space-y-1.5">
+        <label htmlFor="phone" className="text-xs font-semibold text-slate-700">
+          Mobile number
+        </label>
+        <input
+          id="phone"
+          type="tel"
+          required
+          autoComplete="tel"
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+          disabled={disabled || pending}
+          placeholder="9876543210 or +919876543210"
+          className={INPUT_CLASS}
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <label htmlFor="signup-password" className="text-xs font-semibold text-slate-700">
+          Password
+        </label>
+        <div className="relative">
+          <input
+            id="signup-password"
+            type={showPassword ? "text" : "password"}
+            required
+            minLength={8}
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            disabled={disabled || pending}
+            placeholder="Minimum 8 characters"
+            className={`${INPUT_CLASS} pr-10`}
+          />
+          <button
+            type="button"
+            onClick={() => setShowPassword((prev) => !prev)}
+            className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-600"
+            aria-label={showPassword ? "Hide password" : "Show password"}
+          >
+            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
         <label htmlFor="signup-email" className="text-xs font-semibold text-slate-700">
-          Email address
+          Email address <span className="font-normal text-slate-400">(optional)</span>
         </label>
         <input
           id="signup-email"
           type="email"
-          required
           autoComplete="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
@@ -200,46 +256,13 @@ export function SignUpForm({ disabled }: { disabled?: boolean }) {
         />
       </div>
 
-      <div className="space-y-1.5">
-        <label htmlFor="phone" className="text-xs font-semibold text-slate-700">
-          Mobile number <span className="font-normal text-slate-400">(optional)</span>
-        </label>
-        <input
-          id="phone"
-          type="tel"
-          value={phone}
-          onChange={(e) => setPhone(e.target.value)}
-          disabled={disabled || pending}
-          placeholder="+919820000000"
-          className={INPUT_CLASS}
-        />
-      </div>
-
-      <div className="space-y-1.5">
-        <label htmlFor="signup-password" className="text-xs font-semibold text-slate-700">
-          Password
-        </label>
-        <input
-          id="signup-password"
-          type="password"
-          required
-          minLength={8}
-          autoComplete="new-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          disabled={disabled || pending}
-          placeholder="Minimum 8 characters"
-          className={INPUT_CLASS}
-        />
-      </div>
-
       <Button type="submit" className="w-full" size="lg" disabled={disabled || pending}>
         {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-        Create Account
+        Request Player Account
       </Button>
 
       <p className="text-center text-xs text-slate-500">
-        Already registered?{" "}
+        Already approved?{" "}
         <Link href="/login" className="font-semibold text-emerald-700 hover:underline">
           Sign in
         </Link>

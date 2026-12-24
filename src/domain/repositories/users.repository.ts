@@ -4,10 +4,9 @@ import type { AccountStatus, RoleCode } from "@/domain/types/database";
 
 export interface ManagedUserRow {
   id: string;
-  email: string;
+  email: string | null;
   phone: string | null;
   status: AccountStatus;
-  emailVerified: boolean;
   createdAt: string;
   fullName: string;
   displayName: string | null;
@@ -40,7 +39,7 @@ export async function listManagedUsers(): Promise<ManagedUserRow[]> {
   const [usersRes, profilesRes, globalRes, tourRolesRes] = await Promise.all([
     supabase
       .from("users")
-      .select("id, email, phone, status, email_verified, created_at")
+      .select("id, email, phone, status, created_at")
       .order("created_at", { ascending: false }),
     supabase
       .from("user_profiles")
@@ -97,14 +96,14 @@ export async function listManagedUsers(): Promise<ManagedUserRow[]> {
 
   return (usersRes.data ?? []).map((u) => {
     const prof = profileMap.get(u.id);
+    const email = u.email ? String(u.email) : null;
     return {
       id: u.id,
-      email: String(u.email),
+      email,
       phone: u.phone ?? null,
       status: u.status as AccountStatus,
-      emailVerified: Boolean(u.email_verified),
       createdAt: String(u.created_at),
-      fullName: prof?.full_name ?? String(u.email).split("@")[0] ?? "User",
+      fullName: prof?.full_name ?? (email ? email.split("@")[0] : null) ?? u.phone ?? "Player",
       displayName: prof?.display_name ?? null,
       city: prof?.city ?? null,
       state: prof?.state ?? null,

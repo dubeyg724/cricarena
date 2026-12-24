@@ -815,4 +815,125 @@ BEGIN
 END $$;
 SQL
 
+echo "10) Running Simplified Player Signup & Super Admin Approval Flow Tests..."
+$PSQL <<'SQL'
+DO $$
+DECLARE
+  v_super UUID := '10000000-0000-4000-8000-000000000001';
+  v_p_phone_only UUID := '10000000-0000-4000-8000-000000000101';
+  v_p_with_email UUID := '10000000-0000-4000-8000-000000000102';
+  v_p_dup_phone  UUID := '10000000-0000-4000-8000-000000000103';
+  v_p_dup_admin_phone UUID := '10000000-0000-4000-8000-000000000104';
+  v_p_dup_email  UUID := '10000000-0000-4000-8000-000000000105';
+  v_cnt INT;
+  v_status public.account_status;
+  v_email TEXT;
+  v_phone TEXT;
+  v_is_active BOOLEAN;
+BEGIN
+  -- 1. email_verified column removed
+  SELECT COUNT(*) INTO v_cnt
+  FROM information_schema.columns
+  WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'email_verified';
+  ASSERT v_cnt = 0, 'email_verified column must be removed from public.users';
+
+  -- 2. Phone-only player signup (no email provided)
+  INSERT INTO auth.users (id, email, raw_user_meta_data, email_confirmed_at)
+  VALUES (
+    v_p_phone_only,
+    'phone.919999888877@players.cricarena.local',
+    '{"full_name":"Ravi Shastri","signup_type":"player","contact_phone":"9999888877","contact_email":null}'::jsonb,
+    now()
+  );
+
+  SELECT email::text, phone, status INTO v_email, v_phone, v_status
+  FROM public.users WHERE id = v_p_phone_only;
+  ASSERT v_email IS NULL, format('Phone-only user must have NULL public.users.email, got %s', v_email);
+  ASSERT v_phone = '+919999888877', format('Phone must be normalized to +919999888877, got %s', v_phone);
+  ASSERT v_status = 'pending_approval', format('New player must start pending_approval, got %s', v_status);
+
+  SELECT is_active INTO v_is_active FROM public.players WHERE user_id = v_p_phone_only;
+  ASSERT v_is_active = FALSE, 'New pending player record must start inactive';
+
+  SELECT COUNT(*) INTO v_cnt FROM public.user_roles ur JOIN public.roles r ON r.id = ur.role_id
+  WHERE ur.user_id = v_p_phone_only AND r.code = 'player';
+  ASSERT v_cnt = 1, 'New player signup must receive player role';
+
+  -- 3. Duplicate phone in different format rejected
+  BEGIN
+    INSERT INTO auth.users (id, email, raw_user_meta_data, email_confirmed_at)
+    VALUES (
+      v_p_dup_phone,
+      'other@cricarena.in',
+      '{"full_name":"Dup Phone","signup_type":"player","contact_phone":"+91 99998 88877","contact_email":"other@cricarena.in"}'::jsonb,
+      now()
+    );
+    RAISE EXCEPTION 'Should reject duplicate normalized phone';
+  EXCEPTION WHEN unique_violation THEN NULL; END;
+
+  -- 4. Duplicate phone matching admin-created player (+919820000003) rejected
+  BEGIN
+    INSERT INTO auth.users (id, email, raw_user_meta_data, email_confirmed_at)
+    VALUES (
+      v_p_dup_admin_phone,
+      'phone.919820000003@players.cricarena.local',
+      '{"full_name":"Fake Vikram","signup_type":"player","contact_phone":"9820000003","contact_email":null}'::jsonb,
+      now()
+    );
+    RAISE EXCEPTION 'Should reject phone matching existing central player';
+  EXCEPTION WHEN unique_violation THEN NULL; END;
+
+  -- 5. Duplicate email matching existing player (case-insensitive) rejected
+  BEGIN
+    INSERT INTO auth.users (id, email, raw_user_meta_data, email_confirmed_at)
+    VALUES (
+      v_p_dup_email,
+      'VIKRAM.NAIR@cricarena.in',
+      '{"full_name":"Fake Vikram Email","signup_type":"player","contact_phone":"9111222333","contact_email":"VIKRAM.NAIR@cricarena.in"}'::jsonb,
+      now()
+    );
+    RAISE EXCEPTION 'Should reject case-insensitive duplicate player email';
+  EXCEPTION WHEN unique_violation THEN NULL; END;
+
+  -- 6. Valid player signup with optional email succeeds
+  INSERT INTO auth.users (id, email, raw_user_meta_data, email_confirmed_at)
+  VALUES (
+    v_p_with_email,
+    'surya@cricarena.in',
+    '{"full_name":"Surya Kumar","signup_type":"player","contact_phone":"9811112222","contact_email":"surya@cricarena.in"}'::jsonb,
+    now()
+  );
+  SELECT status INTO v_status FROM public.users WHERE id = v_p_with_email;
+  ASSERT v_status = 'pending_approval', 'Player with email must start pending_approval';
+
+  -- 7. Pending players are NOT visible to anon
+  SET LOCAL ROLE anon;
+  SELECT COUNT(*) INTO v_cnt FROM public.players WHERE user_id IN (v_p_phone_only, v_p_with_email);
+  ASSERT v_cnt = 0, format('anon must NOT see pending players, saw %s', v_cnt);
+  RESET ROLE;
+
+  -- 8. Super Admin approves phone-only player & rejects the other
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, TRUE);
+  PERFORM public.update_user_account_status(v_p_phone_only, 'active', 'Approved by Super Admin');
+  PERFORM public.update_user_account_status(v_p_with_email, 'deactivated', 'Rejected by Super Admin');
+
+  ASSERT (SELECT status FROM public.users WHERE id = v_p_phone_only) = 'active', 'Approved user must be active';
+  ASSERT (SELECT is_active FROM public.players WHERE user_id = v_p_phone_only) = TRUE, 'Approved player must be active';
+  ASSERT (SELECT status FROM public.users WHERE id = v_p_with_email) = 'deactivated', 'Rejected user must be deactivated';
+  ASSERT (SELECT is_active FROM public.players WHERE user_id = v_p_with_email) = FALSE, 'Rejected player must remain inactive';
+
+  SELECT COUNT(*) INTO v_cnt FROM public.audit_logs
+  WHERE action IN ('player.signup_requested', 'player.signup_approved', 'player.signup_rejected');
+  ASSERT v_cnt >= 4, format('Expected >= 4 signup/approval audit log entries, got %s', v_cnt);
+
+  -- 9. Approved player IS now visible to anon
+  SET LOCAL ROLE anon;
+  SELECT COUNT(*) INTO v_cnt FROM public.players WHERE user_id = v_p_phone_only;
+  ASSERT v_cnt = 1, 'anon must see approved active player';
+  RESET ROLE;
+
+  RAISE NOTICE 'ALL PLAYER SIGNUP & SUPER ADMIN APPROVAL TESTS PASSED!';
+END $$;
+SQL
+
 echo "Database verification succeeded!"

@@ -6,7 +6,7 @@ export type RoleCode =
   | "scorer"
   | "public_viewer";
 
-export type AccountStatus = "active" | "suspended" | "pending_verification" | "deactivated";
+export type AccountStatus = "active" | "suspended" | "pending_approval" | "deactivated";
 
 export type TournamentFormat = "t10" | "t20" | "odi" | "test" | "custom";
 

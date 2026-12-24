@@ -46,7 +46,7 @@ export default async function SelfRegisterPage() {
       pageSubtitle="Create your reusable player profile once and submit tournament registrations for approval"
     >
       <SelfRegisterFlow
-        userEmail={currentUser.email}
+        userEmail={currentUser.email ?? ""}
         userFullName={currentUser.fullName}
         existingPlayer={linked?.player ?? null}
         existingProfile={linked?.profile ?? null}

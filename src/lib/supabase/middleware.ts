@@ -37,10 +37,10 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (data.user && (pathname === "/login" || pathname === "/signup")) {
-    const homeUrl = request.nextUrl.clone();
-    homeUrl.pathname = "/";
-    homeUrl.searchParams.delete("next");
-    return NextResponse.redirect(homeUrl);
+    const dashboardUrl = request.nextUrl.clone();
+    dashboardUrl.pathname = "/dashboard";
+    dashboardUrl.searchParams.delete("next");
+    return NextResponse.redirect(dashboardUrl);
   }
 
   return supabaseResponse;

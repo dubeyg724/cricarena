@@ -53,6 +53,18 @@ export default async function LoginPage({
             </div>
           ) : null}
 
+          {params.error === "pending_approval" ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              Your account is awaiting Super Admin approval. You will be able to sign in once approved.
+            </div>
+          ) : null}
+
+          {params.error === "account_not_active" ? (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+              Your account is not active. Please contact a Super Admin.
+            </div>
+          ) : null}
+
           <SignInForm nextPath={params.next} disabled={!connected} />
         </CardContent>
       </Card>

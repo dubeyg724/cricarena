@@ -3,7 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { isSafeRedirectPath } from "@/lib/auth/rbac";
+import {
+  buildPhoneAuthEmail,
+  normalizeOptionalEmail,
+  normalizePhoneNumber,
+} from "@/lib/phone";
 import {
   assignGlobalRoleSchema,
   assignTournamentRoleSchema,
@@ -22,8 +28,33 @@ import {
   revokeTournamentRole,
   updateUserAccountStatus,
 } from "@/domain/repositories/users.repository";
-import type { ActionResult } from "@/domain/types/database";
+import type { AccountStatus, ActionResult } from "@/domain/types/database";
 import { getErrorMessage } from "@/lib/utils";
+
+function statusBlockedMessage(status: AccountStatus): string {
+  if (status === "pending_approval") {
+    return "Your account is awaiting Super Admin approval. You will be able to sign in once approved.";
+  }
+  if (status === "suspended") {
+    return "Your account has been suspended. Please contact an administrator.";
+  }
+  return "Your account has been rejected or deactivated. Please contact an administrator.";
+}
+
+function friendlyContactUniqueError(error: unknown, fallback: string): string {
+  const msg = getErrorMessage(error);
+  const lower = msg.toLowerCase();
+  if (lower.includes("phone")) {
+    return "This phone number is already registered.";
+  }
+  if (lower.includes("email")) {
+    return "This email address is already registered.";
+  }
+  if (lower.includes("already been registered") || lower.includes("duplicate key")) {
+    return "This phone number or email address is already registered.";
+  }
+  return fallback;
+}
 
 export async function signInAction(input: unknown): Promise<ActionResult<{ redirectTo: string }>> {
   const parsed = signInSchema.safeParse(input);
@@ -36,13 +67,53 @@ export async function signInAction(input: unknown): Promise<ActionResult<{ redir
     return { success: false, error: "Supabase is not configured yet. Set .env.local values first." };
   }
 
-  const { error } = await supabase.auth.signInWithPassword({
-    email: parsed.data.email,
+  const rawIdentifier = parsed.data.identifier.trim();
+  const isEmail = rawIdentifier.includes("@");
+  const normalizedEmail = isEmail ? normalizeOptionalEmail(rawIdentifier) : null;
+  const normalizedPhone = !isEmail ? normalizePhoneNumber(rawIdentifier) : null;
+
+  let adminSupabase;
+  try {
+    adminSupabase = createAdminSupabaseClient();
+  } catch (err) {
+    return { success: false, error: getErrorMessage(err) };
+  }
+
+  let userQuery = adminSupabase.from("users").select("id, status, email, phone");
+  if (isEmail && normalizedEmail) {
+    userQuery = userQuery.eq("email", normalizedEmail);
+  } else if (normalizedPhone) {
+    userQuery = userQuery.eq("phone", normalizedPhone);
+  } else {
+    return { success: false, error: "Enter a valid mobile number or email address." };
+  }
+
+  const { data: userRow, error: lookupError } = await userQuery.maybeSingle();
+  if (lookupError || !userRow) {
+    return { success: false, error: "Invalid mobile number/email or password." };
+  }
+
+  const { data: authUserRes, error: authLookupError } = await adminSupabase.auth.admin.getUserById(
+    userRow.id
+  );
+  const authEmail = authUserRes?.user?.email;
+  if (authLookupError || !authEmail) {
+    return { success: false, error: "Invalid mobile number/email or password." };
+  }
+
+  const { error: signInError } = await supabase.auth.signInWithPassword({
+    email: authEmail,
     password: parsed.data.password,
   });
 
-  if (error) {
-    return { success: false, error: error.message };
+  if (signInError) {
+    return { success: false, error: "Invalid mobile number/email or password." };
+  }
+
+  const accountStatus = userRow.status as AccountStatus;
+  if (accountStatus !== "active") {
+    await supabase.auth.signOut();
+    return { success: false, error: statusBlockedMessage(accountStatus) };
   }
 
   revalidatePath("/", "layout");
@@ -51,37 +122,69 @@ export async function signInAction(input: unknown): Promise<ActionResult<{ redir
 
 export async function signUpAction(
   input: unknown
-): Promise<ActionResult<{ needsEmailConfirmation: boolean }>> {
+): Promise<ActionResult<{ status: "pending_approval" }>> {
   const parsed = signUpSchema.safeParse(input);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid sign-up details." };
   }
 
-  const supabase = await createServerSupabaseClient();
-  if (!supabase) {
-    return { success: false, error: "Supabase is not configured yet. Set .env.local values first." };
+  const normalizedPhone = normalizePhoneNumber(parsed.data.phone);
+  if (!normalizedPhone) {
+    return { success: false, error: "Enter a valid mobile number." };
+  }
+  const normalizedEmail = normalizeOptionalEmail(parsed.data.email);
+
+  let adminSupabase;
+  try {
+    adminSupabase = createAdminSupabaseClient();
+  } catch (err) {
+    return { success: false, error: getErrorMessage(err) };
   }
 
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
+  // Enforce uniqueness for phone and optional email across both users and players
+  const [userPhoneRes, playerPhoneRes, userEmailRes, playerEmailRes] = await Promise.all([
+    adminSupabase.from("users").select("id").eq("phone", normalizedPhone).maybeSingle(),
+    adminSupabase.from("players").select("id").eq("primary_phone", normalizedPhone).maybeSingle(),
+    normalizedEmail
+      ? adminSupabase.from("users").select("id").eq("email", normalizedEmail).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    normalizedEmail
+      ? adminSupabase.from("players").select("id").eq("primary_email", normalizedEmail).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+  ]);
 
-  const { data, error } = await supabase.auth.signUp({
-    email: parsed.data.email,
+  if (userPhoneRes.data || playerPhoneRes.data) {
+    return { success: false, error: "This phone number is already registered." };
+  }
+  if (normalizedEmail && (userEmailRes.data || playerEmailRes.data)) {
+    return { success: false, error: "This email address is already registered." };
+  }
+
+  const authEmail = normalizedEmail ?? buildPhoneAuthEmail(normalizedPhone);
+
+  const { error } = await adminSupabase.auth.admin.createUser({
+    email: authEmail,
     password: parsed.data.password,
-    phone: parsed.data.phone || undefined,
-    options: {
-      data: { full_name: parsed.data.fullName },
-      emailRedirectTo: `${appUrl}/auth/callback`,
+    email_confirm: true,
+    user_metadata: {
+      full_name: parsed.data.fullName,
+      signup_type: "player",
+      contact_email: normalizedEmail,
+      contact_phone: normalizedPhone,
     },
   });
 
   if (error) {
-    return { success: false, error: error.message };
+    return {
+      success: false,
+      error: friendlyContactUniqueError(error, error.message || "Unable to submit signup request."),
+    };
   }
 
-  revalidatePath("/", "layout");
+  revalidatePath("/admin");
   return {
     success: true,
-    data: { needsEmailConfirmation: !data.session },
+    data: { status: "pending_approval" },
   };
 }
 
@@ -145,11 +248,17 @@ export async function updateProfileAction(input: unknown): Promise<ActionResult>
   if (profileErr) return { success: false, error: profileErr.message };
 
   if (parsed.data.phone !== undefined) {
+    const normalizedPhone = normalizePhoneNumber(parsed.data.phone);
     const { error: userErr } = await supabase
       .from("users")
-      .update({ phone: parsed.data.phone || null })
+      .update({ phone: normalizedPhone })
       .eq("id", userId);
-    if (userErr) return { success: false, error: userErr.message };
+    if (userErr) {
+      return {
+        success: false,
+        error: friendlyContactUniqueError(userErr, userErr.message),
+      };
+    }
   }
 
   revalidatePath("/profile");
@@ -224,6 +333,7 @@ export async function updateUserStatusAction(input: unknown): Promise<ActionResu
   try {
     await updateUserAccountStatus(parsed.data);
     revalidatePath("/admin");
+    revalidatePath("/players");
     return { success: true };
   } catch (error) {
     return { success: false, error: getErrorMessage(error) };

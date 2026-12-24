@@ -70,7 +70,8 @@ const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
 
 export interface ShellUserSummary {
   id: string;
-  email: string;
+  email: string | null;
+  phone?: string | null;
   fullName: string;
   displayName: string | null;
   globalRoles: RoleCode[];
@@ -209,7 +210,9 @@ export function AppShell({
               <p className="truncate text-xs font-semibold text-white">
                 {currentUser.displayName ?? currentUser.fullName}
               </p>
-              <p className="truncate text-[11px] text-slate-400">{currentUser.email}</p>
+              <p className="truncate text-[11px] text-slate-400">
+                {currentUser.email ?? currentUser.phone ?? ""}
+              </p>
               {primaryRole ? (
                 <span className="mt-1 inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
                   {primaryRole}

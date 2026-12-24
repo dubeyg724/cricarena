@@ -5,12 +5,14 @@ import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
+  Clock,
   Loader2,
   Plus,
   Search,
   ShieldCheck,
   Trash2,
   Users,
+  XCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,8 +43,15 @@ interface UserManagementConsoleProps {
 const STATUS_BADGE_VARIANT: Record<AccountStatus, "success" | "danger" | "warning" | "neutral"> = {
   active: "success",
   suspended: "danger",
-  pending_verification: "warning",
+  pending_approval: "warning",
   deactivated: "neutral",
+};
+
+const STATUS_LABELS: Record<AccountStatus, string> = {
+  active: "Active",
+  pending_approval: "Pending Approval",
+  suspended: "Suspended",
+  deactivated: "Deactivated",
 };
 
 export function UserManagementConsole({
@@ -64,13 +73,19 @@ export function UserManagementConsole({
   const [draftTournament, setDraftTournament] = React.useState<Record<string, string>>({});
   const [draftRole, setDraftRole] = React.useState<Record<string, RoleCode>>({});
 
+  const pendingUsers = React.useMemo(
+    () => users.filter((u) => u.status === "pending_approval"),
+    [users]
+  );
+
   const filteredUsers = React.useMemo(() => {
     const q = search.trim().toLowerCase();
     return users.filter((u) => {
       const matchesQuery =
         !q ||
         u.fullName.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
+        (u.email ?? "").toLowerCase().includes(q) ||
+        (u.phone ?? "").toLowerCase().includes(q) ||
         (u.city ?? "").toLowerCase().includes(q);
       const matchesRole =
         roleFilter === "all" ||
@@ -136,7 +151,7 @@ export function UserManagementConsole({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search name, email, city..."
+                placeholder="Search name, phone, email, city..."
                 className="h-9 rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
@@ -175,6 +190,91 @@ export function UserManagementConsole({
 
       {tab === "users" ? (
         <div className="space-y-4">
+          {pendingUsers.length > 0 ? (
+            <Card className="border-amber-200 bg-amber-50/40">
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center gap-2 text-sm text-amber-950">
+                  <Clock className="h-4 w-4 text-amber-700" />
+                  Pending Player Approval Requests ({pendingUsers.length})
+                </CardTitle>
+                <CardDescription className="text-amber-900/80">
+                  Approve requests so players can sign in with their mobile number and password.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-2.5">
+                {pendingUsers.map((user) => {
+                  const approveKey = `approve-${user.id}`;
+                  const rejectKey = `reject-${user.id}`;
+                  const isBusy = busyKey === approveKey || busyKey === rejectKey;
+                  return (
+                    <div
+                      key={user.id}
+                      className="flex flex-col gap-3 rounded-lg border border-amber-200/80 bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900">{user.fullName}</p>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          {[user.phone, user.email].filter(Boolean).join(" · ") || "No contact info"} · Requested{" "}
+                          {formatDateTime(user.createdAt)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          disabled={isBusy}
+                          onClick={() =>
+                            runAction(
+                              approveKey,
+                              () =>
+                                updateUserStatusAction({
+                                  userId: user.id,
+                                  status: "active",
+                                  reason: "Approved by Super Admin",
+                                }),
+                              `Approved ${user.fullName}. They can now sign in.`
+                            )
+                          }
+                        >
+                          {busyKey === approveKey ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )}
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isBusy}
+                          onClick={() =>
+                            runAction(
+                              rejectKey,
+                              () =>
+                                updateUserStatusAction({
+                                  userId: user.id,
+                                  status: "deactivated",
+                                  reason: "Rejected by Super Admin",
+                                }),
+                              `Rejected ${user.fullName}'s signup request.`
+                            )
+                          }
+                          className="border-rose-200 text-rose-700 hover:bg-rose-50"
+                        >
+                          {busyKey === rejectKey ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <XCircle className="h-3.5 w-3.5" />
+                          )}
+                          Reject
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </CardContent>
+            </Card>
+          ) : null}
+
           {filteredUsers.map((user) => {
             const selectedTourId = draftTournament[user.id] ?? tournaments[0]?.id ?? "";
             const selectedRole = draftRole[user.id] ?? "tournament_admin";
@@ -185,15 +285,15 @@ export function UserManagementConsole({
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <h3 className="text-sm font-bold text-slate-900">{user.fullName}</h3>
-                        <Badge variant={STATUS_BADGE_VARIANT[user.status]}>{user.status}</Badge>
+                        <Badge variant={STATUS_BADGE_VARIANT[user.status]}>
+                          {STATUS_LABELS[user.status]}
+                        </Badge>
                         {user.id === currentUserId ? (
                           <Badge variant="navy">You</Badge>
                         ) : null}
                       </div>
                       <p className="mt-0.5 text-xs text-slate-500">
-                        {user.email}
-                        {user.city ? ` · ${user.city}` : ""}
-                        {user.phone ? ` · ${user.phone}` : ""}
+                        {[user.phone, user.email, user.city].filter(Boolean).join(" · ") || "No contact info"}
                       </p>
                     </div>
 
@@ -215,7 +315,7 @@ export function UserManagementConsole({
                       className="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-800"
                     >
                       <option value="active">Active</option>
-                      <option value="pending_verification">Pending Verification</option>
+                      <option value="pending_approval">Pending Approval</option>
                       <option value="suspended">Suspended</option>
                       <option value="deactivated">Deactivated</option>
                     </select>

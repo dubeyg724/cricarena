@@ -1,16 +1,30 @@
 import { z } from "zod";
 import { uuidSchema } from "@/domain/schemas";
+import { isValidPhoneNumber } from "@/lib/phone";
 
 export const signInSchema = z.object({
-  email: z.email("Enter a valid email address."),
+  identifier: z
+    .string()
+    .trim()
+    .min(3, "Enter your registered mobile number or email address.")
+    .max(160)
+    .refine(
+      (value) => value.includes("@") || isValidPhoneNumber(value),
+      "Enter a valid mobile number or email address."
+    ),
   password: z.string().min(6, "Password must be at least 6 characters."),
   next: z.string().optional(),
 });
 
 export const signUpSchema = z.object({
   fullName: z.string().trim().min(2, "Full name must be at least 2 characters.").max(120),
-  email: z.email("Enter a valid email address."),
-  phone: z.string().trim().max(20).optional().or(z.literal("")),
+  phone: z
+    .string()
+    .trim()
+    .min(1, "Mobile number is required.")
+    .max(20, "Mobile number is too long.")
+    .refine(isValidPhoneNumber, "Enter a valid mobile number (10-15 digits)."),
+  email: z.email("Enter a valid email address.").optional().or(z.literal("")),
   password: z
     .string()
     .min(8, "Password must be at least 8 characters.")
@@ -24,7 +38,13 @@ export const forgotPasswordSchema = z.object({
 export const updateProfileSchema = z.object({
   fullName: z.string().trim().min(2, "Full name must be at least 2 characters.").max(120),
   displayName: z.string().trim().max(60).optional().or(z.literal("")),
-  phone: z.string().trim().max(20).optional().or(z.literal("")),
+  phone: z
+    .string()
+    .trim()
+    .max(20)
+    .refine((val) => !val || isValidPhoneNumber(val), "Enter a valid mobile number.")
+    .optional()
+    .or(z.literal("")),
   city: z.string().trim().max(80).optional().or(z.literal("")),
   state: z.string().trim().max(80).optional().or(z.literal("")),
   country: z.string().trim().min(2).max(80).default("India"),
@@ -53,6 +73,6 @@ export const revokeTournamentRoleSchema = z.object({
 
 export const updateUserStatusSchema = z.object({
   userId: uuidSchema,
-  status: z.enum(["active", "suspended", "pending_verification", "deactivated"]),
+  status: z.enum(["active", "suspended", "pending_approval", "deactivated"]),
   reason: z.string().trim().max(300).optional(),
 });

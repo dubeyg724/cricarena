@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidPhoneNumber } from "@/lib/phone";
 
 export const uuidSchema = z.uuid("Must be a valid UUID.");
 
@@ -94,7 +95,13 @@ export const BOWLING_STYLE_ENUM = z.enum([
 export const createPlayerSchema = z.object({
   fullName: z.string().trim().min(2, "Full name is required.").max(120),
   primaryEmail: z.email("Enter a valid email address.").optional().or(z.literal("")),
-  primaryPhone: z.string().trim().min(8).max(20).optional().or(z.literal("")),
+  primaryPhone: z
+    .string()
+    .trim()
+    .max(20)
+    .refine((val) => !val || isValidPhoneNumber(val), "Enter a valid mobile number.")
+    .optional()
+    .or(z.literal("")),
   dateOfBirth: z.string().optional().or(z.literal("")),
   specialization: SPECIALIZATION_ENUM,
   battingStyle: BATTING_STYLE_ENUM,

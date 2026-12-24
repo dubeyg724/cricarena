@@ -2,11 +2,12 @@ import "server-only";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { isSyntheticAuthEmail } from "@/lib/phone";
 import type { AccountStatus, RoleCode } from "@/domain/types/database";
 
 export interface CurrentUserContext {
   id: string;
-  email: string;
+  email: string | null;
   phone: string | null;
   status: AccountStatus;
   fullName: string;
@@ -71,16 +72,20 @@ export async function getCurrentUserContext(): Promise<CurrentUserContext | null
     }))
     .filter((r) => Boolean(r.role));
 
+  const rawAuthEmail = isSyntheticAuthEmail(authData.user.email) ? null : (authData.user.email ?? null);
+  const displayEmail = userRes.data?.email ? String(userRes.data.email) : rawAuthEmail;
+
   return {
     id: userId,
-    email: userRes.data?.email ?? authData.user.email ?? "",
+    email: displayEmail,
     phone: userRes.data?.phone ?? null,
     status: (userRes.data?.status ?? "active") as AccountStatus,
     fullName:
       profileRes.data?.full_name ??
       (authData.user.user_metadata?.full_name as string | undefined) ??
-      authData.user.email?.split("@")[0] ??
-      "User",
+      displayEmail?.split("@")[0] ??
+      userRes.data?.phone ??
+      "Player",
     displayName: profileRes.data?.display_name ?? null,
     avatarUrl: profileRes.data?.avatar_url ?? null,
     city: profileRes.data?.city ?? null,
@@ -97,6 +102,9 @@ export async function requireAuthenticatedUser(nextPath = "/"): Promise<CurrentU
   const ctx = await getCurrentUserContext();
   if (!ctx) {
     redirect(`/login?next=${encodeURIComponent(nextPath)}`);
+  }
+  if (ctx.status !== "active") {
+    redirect(`/login?error=${ctx.status === "pending_approval" ? "pending_approval" : "account_not_active"}`);
   }
   return ctx;
 }

@@ -29,10 +29,17 @@ import {
   withdrawOwnRegistration,
 } from "@/domain/repositories/players.repository";
 import type { ActionResult, Player, Season, Tournament, TournamentRegistration, TournamentSettings } from "@/domain/types/database";
+import { normalizeOptionalEmail, normalizePhoneNumber } from "@/lib/phone";
 import { getErrorMessage } from "@/lib/utils";
 
 function friendlyDbError(error: unknown): string {
   const msg = getErrorMessage(error);
+  if (msg.includes("idx_players_phone_normalized_unique") || msg.includes("players_primary_phone_key")) {
+    return "Duplicate record prevented: this phone number is already registered for another player.";
+  }
+  if (msg.includes("players_primary_email_key")) {
+    return "Duplicate record prevented: this email address is already registered for another player.";
+  }
   if (msg.includes("tournament_registrations_tournament_id_player_id_key") || msg.includes("duplicate key value")) {
     return "Duplicate record prevented: this player is already registered for the selected tournament (or email/phone already exists in the central database).";
   }
@@ -139,8 +146,8 @@ export async function createPlayerAction(input: unknown): Promise<ActionResult<P
 
     const player = await createCentralPlayer({
       fullName: parsed.data.fullName,
-      primaryEmail: parsed.data.primaryEmail || undefined,
-      primaryPhone: parsed.data.primaryPhone || undefined,
+      primaryEmail: normalizeOptionalEmail(parsed.data.primaryEmail) ?? undefined,
+      primaryPhone: normalizePhoneNumber(parsed.data.primaryPhone) ?? undefined,
       dateOfBirth: parsed.data.dateOfBirth || undefined,
       specialization: parsed.data.specialization,
       battingStyle: parsed.data.battingStyle,
@@ -173,8 +180,8 @@ export async function updatePlayerAction(input: unknown): Promise<ActionResult> 
   try {
     await updateCentralPlayer(parsed.data.playerId, {
       fullName: parsed.data.fullName,
-      primaryEmail: parsed.data.primaryEmail || undefined,
-      primaryPhone: parsed.data.primaryPhone || undefined,
+      primaryEmail: normalizeOptionalEmail(parsed.data.primaryEmail) ?? undefined,
+      primaryPhone: normalizePhoneNumber(parsed.data.primaryPhone) ?? undefined,
       dateOfBirth: parsed.data.dateOfBirth || undefined,
       specialization: parsed.data.specialization,
       battingStyle: parsed.data.battingStyle,

@@ -24,7 +24,7 @@ export default function ForgotPasswordPage() {
           </div>
           <CardTitle className="text-xl font-bold">Reset password</CardTitle>
           <CardDescription>
-            Receive a secure Supabase reset link in your email inbox
+            For accounts with an email address, receive a secure Supabase reset link
           </CardDescription>
         </CardHeader>
         <CardContent>

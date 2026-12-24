@@ -69,9 +69,12 @@ export function isProtectedPath(pathname: string): boolean {
   );
 }
 
-export function isSafeRedirectPath(candidate: string | null | undefined): string {
+export function isSafeRedirectPath(
+  candidate: string | null | undefined,
+  fallback = "/dashboard"
+): string {
   if (!candidate || !candidate.startsWith("/") || candidate.startsWith("//")) {
-    return "/";
+    return fallback;
   }
   return candidate;
 }
