@@ -1,91 +1,78 @@
 import "server-only";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import type { MatchSummary, PlatformOverview } from "@/domain/types/database";
-import { listPendingRegistrations, listTournaments } from "@/domain/repositories/tournaments.repository";
-import { listRecentAuditLogs } from "@/domain/repositories/users.repository";
+import { listRecentActivitySummary } from "@/domain/repositories/users.repository";
 
-const ROLE_SUMMARY: PlatformOverview["roleSummary"] = [
-  { code: "super_admin", name: "Global Super Admin", scope: "All tournaments, users & system config" },
-  { code: "tournament_admin", name: "Tournament Admin", scope: "Assigned tournaments & approvals" },
-  { code: "captain", name: "Team Captain", scope: "Own team squad & assigned tournament" },
-  { code: "player", name: "Player", scope: "Profile, self-registration & stats" },
-  { code: "scorer", name: "Match Scorer", scope: "Assigned match scoring permissions" },
-  { code: "public_viewer", name: "Public Viewer", scope: "Published matches & leaderboards" },
-];
+export interface DashboardOverview {
+  isConnected: boolean;
+  activeTournamentsCount: number;
+  registeredPlayersCount: number;
+  registeredTeamsCount: number;
+  liveMatchesCount: number;
+  recentActivity: Array<{
+    id: string;
+    action: string;
+    entityType: string;
+    createdAt: string;
+  }>;
+}
+
+const ACTIVE_TOURNAMENT_STATUSES = [
+  "registration_open",
+  "registration_closed",
+  "auction_scheduled",
+  "auction_live",
+  "upcoming",
+  "live",
+] as const;
+
+const LIVE_MATCH_STATUSES = ["live", "innings_break", "super_over"] as const;
 
 /**
- * Fetches live platform overview counts, upcoming matches, and recent activity
- * from Supabase PostgreSQL without substituting static mock records.
+ * Fetches minimal dashboard summary counts and the latest 5 audit entries.
+ * Uses head-only count queries and explicit columns to avoid over-fetching.
  */
-export async function getPlatformOverview(): Promise<PlatformOverview> {
+export async function getDashboardOverview(): Promise<DashboardOverview> {
   const supabase = await createServerSupabaseClient();
   if (!supabase) {
     return {
       isConnected: false,
-      tournamentCount: 0,
-      liveTournamentCount: 0,
-      playerCount: 0,
-      teamCount: 0,
-      upcomingMatchesCount: 0,
-      pendingRegistrationsCount: 0,
-      totalMatchesCount: 0,
+      activeTournamentsCount: 0,
+      registeredPlayersCount: 0,
+      registeredTeamsCount: 0,
       liveMatchesCount: 0,
-      tournaments: [],
-      pendingRegistrations: [],
-      upcomingMatches: [],
       recentActivity: [],
-      roleSummary: ROLE_SUMMARY,
     };
   }
 
   const [
-    tournaments,
-    pendingRegistrations,
-    playerCountRes,
-    teamCountRes,
-    pendingCountRes,
-    matchCountRes,
+    activeTournamentsRes,
+    playersRes,
+    teamsRes,
     liveMatchesRes,
-    upcomingMatchesRes,
-    recentLogs,
+    recentActivity,
   ] = await Promise.all([
-    listTournaments(),
-    listPendingRegistrations(8),
-    supabase.from("players").select("*", { count: "exact", head: true }),
-    supabase.from("teams").select("*", { count: "exact", head: true }),
-    supabase.from("tournament_registrations").select("*", { count: "exact", head: true }).eq("status", "pending"),
-    supabase.from("matches").select("*", { count: "exact", head: true }),
-    supabase.from("matches").select("*", { count: "exact", head: true }).eq("status", "live"),
+    supabase
+      .from("tournaments")
+      .select("id", { count: "exact", head: true })
+      .in("status", ACTIVE_TOURNAMENT_STATUSES),
+    supabase
+      .from("players")
+      .select("id", { count: "exact", head: true })
+      .eq("is_active", true),
+    supabase.from("teams").select("id", { count: "exact", head: true }),
     supabase
       .from("matches")
-      .select("*")
-      .in("status", ["scheduled", "toss_done"])
-      .order("scheduled_at", { ascending: true })
-      .limit(6),
-    listRecentAuditLogs(10),
+      .select("id", { count: "exact", head: true })
+      .in("status", LIVE_MATCH_STATUSES),
+    listRecentActivitySummary(5),
   ]);
-
-  const upcomingMatches = (upcomingMatchesRes.data ?? []) as MatchSummary[];
 
   return {
     isConnected: true,
-    tournamentCount: tournaments.length,
-    liveTournamentCount: tournaments.filter((t) => t.status === "live" || t.status === "auction_live").length,
-    playerCount: playerCountRes.count ?? 0,
-    teamCount: teamCountRes.count ?? 0,
-    upcomingMatchesCount: upcomingMatches.length,
-    pendingRegistrationsCount: pendingCountRes.count ?? 0,
-    totalMatchesCount: matchCountRes.count ?? 0,
+    activeTournamentsCount: activeTournamentsRes.count ?? 0,
+    registeredPlayersCount: playersRes.count ?? 0,
+    registeredTeamsCount: teamsRes.count ?? 0,
     liveMatchesCount: liveMatchesRes.count ?? 0,
-    tournaments,
-    pendingRegistrations,
-    upcomingMatches,
-    recentActivity: recentLogs.map((l) => ({
-      id: l.id,
-      action: l.action,
-      entityType: l.entityType,
-      createdAt: l.createdAt,
-    })),
-    roleSummary: ROLE_SUMMARY,
+    recentActivity,
   };
 }

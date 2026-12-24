@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
@@ -27,7 +28,7 @@ export interface CurrentUserContext {
   isSuperAdmin: boolean;
 }
 
-export async function getCurrentUserContext(): Promise<CurrentUserContext | null> {
+export const getCurrentUserContext = cache(async (): Promise<CurrentUserContext | null> => {
   if (!isSupabaseConfigured()) return null;
 
   const supabase = await createServerSupabaseClient();
@@ -96,7 +97,7 @@ export async function getCurrentUserContext(): Promise<CurrentUserContext | null
     tournamentRoles,
     isSuperAdmin: globalRoles.includes("super_admin"),
   };
-}
+});
 
 export async function requireAuthenticatedUser(nextPath = "/"): Promise<CurrentUserContext> {
   const ctx = await getCurrentUserContext();

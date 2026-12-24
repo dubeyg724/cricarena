@@ -42,10 +42,7 @@ export function HeroSection({ heroMatch }: HeroSectionProps) {
           )}
         >
           {isLive && !heroMatch.isDemo ? (
-            <span className="relative flex h-1.5 w-1.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#22C55E] opacity-75" />
-              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#22C55E]" />
-            </span>
+            <span className="h-1.5 w-1.5 rounded-full bg-[#22C55E]" />
           ) : null}
           {heroMatch.statusLabel}
         </span>
@@ -99,12 +96,8 @@ export function HeroSection({ heroMatch }: HeroSectionProps) {
             maskImage: "radial-gradient(ellipse 75% 65% at 50% 25%, black, transparent)",
           }}
         />
-        <motion.div
-          animate={{ opacity: [0.16, 0.24, 0.16], scale: [1, 1.04, 1] }}
-          transition={{ duration: 10, repeat: Infinity, ease: "easeInOut" }}
-          className="absolute -right-24 top-10 h-[420px] w-[420px] rounded-full bg-[#22C55E]/25 blur-[110px]"
-        />
-        <div className="absolute -left-40 top-24 h-[320px] w-[320px] rounded-full bg-[#16A34A]/10 blur-[110px]" />
+        <div className="absolute -right-24 top-10 h-[360px] w-[360px] rounded-full bg-[#22C55E]/20 blur-[90px]" />
+        <div className="absolute -left-40 top-24 h-[280px] w-[280px] rounded-full bg-[#16A34A]/10 blur-[90px]" />
       </div>
 
       <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">

@@ -2,7 +2,7 @@ import "server-only";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { getCurrentUserContext } from "@/lib/auth/session";
-import type { MatchStatus, Tournament, TournamentFormat, TournamentStatus } from "@/domain/types/database";
+import type { MatchStatus, TournamentFormat, TournamentStatus } from "@/domain/types/database";
 import { formatOvers } from "@/lib/cricket/rules";
 
 export type TournamentFilterCategory = "upcoming" | "live" | "completed";
@@ -89,37 +89,6 @@ const DEMO_HERO_MATCH: HeroMatchCard = {
   },
   summary: "Sample live scorecard layout — real scores sync automatically once matches begin.",
 };
-
-function categorizeTournamentStatus(status: TournamentStatus): TournamentFilterCategory {
-  if (status === "live" || status === "auction_live") return "live";
-  if (status === "completed" || status === "archived" || status === "cancelled") return "completed";
-  return "upcoming";
-}
-
-function formatTournamentStatusLabel(status: TournamentStatus): string {
-  switch (status) {
-    case "live":
-      return "Live";
-    case "auction_live":
-      return "Auction Live";
-    case "registration_open":
-      return "Registration Open";
-    case "registration_closed":
-      return "Reg. Closed";
-    case "auction_scheduled":
-      return "Auction Soon";
-    case "upcoming":
-      return "Upcoming";
-    case "completed":
-      return "Completed";
-    case "archived":
-      return "Archived";
-    case "cancelled":
-      return "Cancelled";
-    default:
-      return "Upcoming";
-  }
-}
 
 function formatMatchStatusLabel(status: MatchStatus): string {
   switch (status) {
@@ -223,85 +192,17 @@ export async function getHomepageData(): Promise<HomepageData> {
     };
   }
 
-  const [
-    tournamentsRes,
-    playerCountRes,
-    teamCountRes,
-    completedMatchesCountRes,
-    liveMatchRes,
-  ] = await Promise.all([
-    supabase
-      .from("tournaments")
-      .select("*")
-      .order("start_date", { ascending: false, nullsFirst: false })
-      .order("created_at", { ascending: false })
-      .limit(18),
-    supabase.from("players").select("*", { count: "exact", head: true }),
-    supabase.from("teams").select("*", { count: "exact", head: true }),
-    supabase
-      .from("matches")
-      .select("*", { count: "exact", head: true })
-      .eq("status", "completed"),
-    supabase
-      .from("matches")
-      .select(
-        "id, tournament_id, match_number, title, venue, city, status, result_summary, home_team_id, away_team_id, balls_per_over"
-      )
-      .in("status", ["live", "innings_break", "super_over"])
-      .order("started_at", { ascending: false, nullsFirst: false })
-      .limit(1)
-      .maybeSingle(),
-  ]);
+  const liveMatchRes = await supabase
+    .from("matches")
+    .select(
+      "id, tournament_id, match_number, title, venue, city, status, result_summary, home_team_id, away_team_id, balls_per_over"
+    )
+    .in("status", ["live", "innings_break", "super_over"])
+    .order("started_at", { ascending: false, nullsFirst: false })
+    .limit(1)
+    .maybeSingle();
 
-  const rawTournaments = (tournamentsRes.data ?? []) as Tournament[];
-  const tournamentIds = rawTournaments.map((t) => t.id);
-
-  // Batch fetch participating team counts per tournament
-  const teamCountByTournament = new Map<string, number>();
-  if (tournamentIds.length > 0) {
-    const ttRes = await supabase
-      .from("tournament_teams")
-      .select("tournament_id")
-      .in("tournament_id", tournamentIds);
-
-    if (ttRes.data) {
-      for (const row of ttRes.data as Array<{ tournament_id: string }>) {
-        teamCountByTournament.set(
-          row.tournament_id,
-          (teamCountByTournament.get(row.tournament_id) ?? 0) + 1
-        );
-      }
-    }
-  }
-
-  // Sort live first, then upcoming, then completed while preserving relative recency
-  const categoryOrder: Record<TournamentFilterCategory, number> = {
-    live: 0,
-    upcoming: 1,
-    completed: 2,
-  };
-
-  const tournaments: HomepageTournamentCard[] = rawTournaments
-    .map((t) => ({
-      id: t.id,
-      name: t.name,
-      shortName: t.short_name,
-      seasonLabel: t.season_label,
-      format: t.format,
-      oversPerInnings: t.overs_per_innings,
-      status: t.status,
-      category: categorizeTournamentStatus(t.status),
-      statusLabel: formatTournamentStatusLabel(t.status),
-      bannerUrl: t.banner_url,
-      logoUrl: t.logo_url,
-      city: t.city,
-      startDate: t.start_date,
-      endDate: t.end_date,
-      teamCount: teamCountByTournament.get(t.id) ?? 0,
-    }))
-    .sort((a, b) => categoryOrder[a.category] - categoryOrder[b.category]);
-
-  // Select best real match for Hero scoreboard overlay (live -> recent completed -> upcoming)
+  // Select best real match for Hero scoreboard overlay (live -> recent completed)
   let featuredMatch: RawMatchRow | null = (liveMatchRes.data as RawMatchRow | null) ?? null;
 
   if (!featuredMatch) {
@@ -333,14 +234,12 @@ export async function getHomepageData(): Promise<HomepageData> {
         )
         .eq("match_id", featuredMatch.id)
         .order("innings_number", { ascending: true }),
-      rawTournaments.find((t) => t.id === featuredMatch!.tournament_id)
-        ? Promise.resolve(rawTournaments.find((t) => t.id === featuredMatch!.tournament_id)!.name)
-        : supabase
-            .from("tournaments")
-            .select("name")
-            .eq("id", featuredMatch.tournament_id)
-            .maybeSingle()
-            .then((r) => (r.data as { name?: string } | null)?.name ?? "Tournament Match"),
+      supabase
+        .from("tournaments")
+        .select("name")
+        .eq("id", featuredMatch.tournament_id)
+        .maybeSingle()
+        .then((r) => (r.data as { name?: string } | null)?.name ?? "Tournament Match"),
     ]);
 
     const teamRows = (teamsRes.data ?? []) as unknown as RawTeamLookup[];
@@ -394,14 +293,12 @@ export async function getHomepageData(): Promise<HomepageData> {
     isConnected: true,
     ...baseUserMeta,
     highlights: {
-      totalTournaments: tournamentsRes.error ? null : rawTournaments.length,
-      registeredPlayers: playerCountRes.error ? null : (playerCountRes.count ?? 0),
-      participatingTeams: teamCountRes.error ? null : (teamCountRes.count ?? 0),
-      completedMatches: completedMatchesCountRes.error
-        ? null
-        : (completedMatchesCountRes.count ?? 0),
+      totalTournaments: null,
+      registeredPlayers: null,
+      participatingTeams: null,
+      completedMatches: null,
     },
-    tournaments,
+    tournaments: [],
     heroMatch,
   };
 }

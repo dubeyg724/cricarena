@@ -113,6 +113,28 @@ export async function listManagedUsers(): Promise<ManagedUserRow[]> {
   });
 }
 
+export async function listRecentActivitySummary(
+  limit = 5
+): Promise<Array<{ id: string; entityType: string; action: string; createdAt: string }>> {
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) return [];
+
+  const { data, error } = await supabase
+    .from("audit_logs")
+    .select("id, entity_type, action, created_at")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+
+  if (error) return [];
+
+  return (data ?? []).map((row) => ({
+    id: row.id,
+    entityType: row.entity_type,
+    action: row.action,
+    createdAt: String(row.created_at),
+  }));
+}
+
 export async function listRecentAuditLogs(limit = 15): Promise<AuditLogEntry[]> {
   const supabase = await createServerSupabaseClient();
   if (!supabase) return [];

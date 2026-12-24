@@ -27,16 +27,40 @@ const INPUT_CLASS =
 
 interface PlayersDirectoryProps {
   players: PlayerDirectoryEntry[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  initialSearch: string;
+  initialSpec: string;
   canCreatePlayer: boolean;
 }
 
-export function PlayersDirectory({ players, canCreatePlayer }: PlayersDirectoryProps) {
+export function PlayersDirectory({
+  players,
+  totalCount,
+  page,
+  pageSize,
+  initialSearch,
+  initialSpec,
+  canCreatePlayer,
+}: PlayersDirectoryProps) {
   const router = useRouter();
-  const [search, setSearch] = React.useState("");
-  const [specFilter, setSpecFilter] = React.useState<string>("all");
+  const [search, setSearch] = React.useState(initialSearch);
+  const [specFilter, setSpecFilter] = React.useState<string>(initialSpec);
   const [showCreate, setShowCreate] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [feedback, setFeedback] = React.useState<{ type: "ok" | "err"; msg: string } | null>(null);
+
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+
+  const navigateWithFilters = (nextPage: number, nextSearch: string, nextSpec: string) => {
+    const sp = new URLSearchParams();
+    if (nextPage > 1) sp.set("page", String(nextPage));
+    if (nextSearch.trim()) sp.set("q", nextSearch.trim());
+    if (nextSpec && nextSpec !== "all") sp.set("spec", nextSpec);
+    const qs = sp.toString();
+    router.push(qs ? `/players?${qs}` : "/players");
+  };
 
   const [duplicates, setDuplicates] = React.useState<
     Array<{
@@ -66,19 +90,7 @@ export function PlayersDirectory({ players, canCreatePlayer }: PlayersDirectoryP
     defaultBasePriceINR: "100000",
   });
 
-  const filtered = React.useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return players.filter((p) => {
-      const matchesQ =
-        !q ||
-        p.full_name.toLowerCase().includes(q) ||
-        p.player_code.toLowerCase().includes(q) ||
-        (p.primary_email ?? "").toLowerCase().includes(q) ||
-        (p.profile?.city ?? "").toLowerCase().includes(q);
-      const matchesSpec = specFilter === "all" || p.profile?.specialization === specFilter;
-      return matchesQ && matchesSpec;
-    });
-  }, [players, search, specFilter]);
+  const filtered = players;
 
   const handleCheckDuplicates = async () => {
     if (!form.fullName && !form.primaryEmail && !form.primaryPhone) return;
@@ -140,18 +152,28 @@ export function PlayersDirectory({ players, canCreatePlayer }: PlayersDirectoryP
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              navigateWithFilters(1, search, specFilter);
+            }}
+            className="relative"
+          >
             <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, CRIC code, city..."
-              className="h-9 rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+              placeholder="Search name, CRIC code, phone, email..."
+              className="h-9 w-64 rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
             />
-          </div>
+          </form>
           <select
             value={specFilter}
-            onChange={(e) => setSpecFilter(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setSpecFilter(next);
+              navigateWithFilters(1, search, next);
+            }}
             className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800"
           >
             <option value="all">All specializations</option>
@@ -355,6 +377,37 @@ export function PlayersDirectory({ players, canCreatePlayer }: PlayersDirectoryP
               </tbody>
             </table>
           </CardContent>
+          {totalCount > pageSize ? (
+            <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-xs text-slate-600">
+              <span>
+                Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, totalCount)} of{" "}
+                {totalCount} players
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={page <= 1}
+                  onClick={() => navigateWithFilters(page - 1, search, specFilter)}
+                >
+                  Previous
+                </Button>
+                <span className="font-medium text-slate-800">
+                  Page {page} of {totalPages}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={page >= totalPages}
+                  onClick={() => navigateWithFilters(page + 1, search, specFilter)}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </Card>
       )}
     </div>

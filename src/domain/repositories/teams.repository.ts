@@ -145,21 +145,37 @@ export async function listTournamentTeamSummaries(
   const supabase = await createServerSupabaseClient();
   if (!supabase) return [];
 
-  const [ttRes, membersRes, profilesRes] = await Promise.all([
+  const [ttRes, membersRes] = await Promise.all([
     supabase
       .from("tournament_teams")
-      .select("*, teams(*)")
+      .select(
+        "id, tournament_id, team_id, initial_purse_paise, remaining_purse_paise, spent_purse_paise, min_squad_size, max_squad_size, captain_player_id, vice_captain_player_id, teams(id, name, short_code, logo_url, primary_color, secondary_color, home_city)"
+      )
       .eq("tournament_id", tournamentId)
       .order("created_at", { ascending: true }),
     supabase
       .from("team_members")
-      .select("*, players(id, player_code, full_name)")
+      .select(
+        "id, tournament_id, tournament_team_id, player_id, squad_role, jersey_number, acquired_price_paise, acquired_via, players(id, player_code, full_name)"
+      )
       .eq("tournament_id", tournamentId)
       .eq("is_active", true),
-    supabase.from("player_profiles").select("player_id, avatar_url, specialization"),
   ]);
 
   if (ttRes.error) return [];
+
+  const squadPlayerIds = Array.from(
+    new Set(
+      ((membersRes.data ?? []) as Array<{ player_id: string }>).map((m) => m.player_id)
+    )
+  );
+  const profilesRes =
+    squadPlayerIds.length > 0
+      ? await supabase
+          .from("player_profiles")
+          .select("player_id, avatar_url, specialization")
+          .in("player_id", squadPlayerIds)
+      : { data: [] };
 
   const profMap = new Map<string, { avatar_url: string | null; specialization: string }>();
   for (const p of (profilesRes.data ?? []) as Array<{
@@ -172,7 +188,7 @@ export async function listTournamentTeamSummaries(
 
   const membersByTeam = new Map<string, SquadMemberRow[]>();
   const playerNameById = new Map<string, string>();
-  for (const m of (membersRes.data ?? []) as Array<{
+  for (const m of (membersRes.data ?? []) as unknown as Array<{
     id: string;
     tournament_id: string;
     tournament_team_id: string;
@@ -205,7 +221,7 @@ export async function listTournamentTeamSummaries(
   }
 
   return (
-    (ttRes.data ?? []) as Array<{
+    (ttRes.data ?? []) as unknown as Array<{
       id: string;
       tournament_id: string;
       team_id: string;
@@ -216,7 +232,10 @@ export async function listTournamentTeamSummaries(
       max_squad_size: number;
       captain_player_id: string | null;
       vice_captain_player_id: string | null;
-      teams?: Team | null;
+      teams?: Pick<
+        Team,
+        "id" | "name" | "short_code" | "logo_url" | "primary_color" | "secondary_color" | "home_city"
+      > | null;
     }>
   ).map((tt) => ({
     id: tt.id,

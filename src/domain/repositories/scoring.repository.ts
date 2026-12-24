@@ -245,24 +245,74 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
   const supabase = await createServerSupabaseClient();
   if (!supabase) return null;
 
-  const { data: m, error: mErr } = await supabase.from("matches").select("*").eq("id", matchId).maybeSingle();
+  const { data: m, error: mErr } = await supabase
+    .from("matches")
+    .select(
+      "id, tournament_id, match_number, stage, title, home_team_id, away_team_id, venue, city, scheduled_at, overs_per_innings, balls_per_over, super_over_enabled, status, result_summary, toss_winner_team_id, toss_decision, winner_team_id, umpire_1, umpire_2, third_umpire, match_referee"
+    )
+    .eq("id", matchId)
+    .maybeSingle();
   if (mErr || !m) return null;
 
-  const [teamsRes, membersRes, innRes, batRes, bowlRes, delRes, extrasRes, wktRes, eventsRes] = await Promise.all([
-    supabase.from("tournament_teams").select("id, teams(*)").eq("tournament_id", m.tournament_id),
+  const [teamsRes, membersRes, innRes, batRes, bowlRes, delRes, eventsRes] = await Promise.all([
+    supabase
+      .from("tournament_teams")
+      .select("id, teams(name, short_code)")
+      .eq("tournament_id", m.tournament_id),
     supabase
       .from("team_members")
       .select("tournament_team_id, player_id, players(full_name, player_code)")
       .in("tournament_team_id", [m.home_team_id, m.away_team_id])
       .eq("is_active", true),
-    supabase.from("match_innings").select("*").eq("match_id", matchId).order("innings_number", { ascending: true }),
-    supabase.from("player_match_batting_stats").select("*, players(full_name)").eq("match_id", matchId).order("batting_order", { ascending: true }),
-    supabase.from("player_match_bowling_stats").select("*, players(full_name)").eq("match_id", matchId),
-    supabase.from("deliveries").select("*").eq("match_id", matchId).order("sequence_no", { ascending: true }),
-    supabase.from("delivery_extras").select("delivery_id, extra_type, runs"),
-    supabase.from("delivery_wickets").select("delivery_id, dismissed_player_id, dismissal_type"),
-    supabase.from("match_events").select("id, event_type, summary, created_at").eq("match_id", matchId).order("created_at", { ascending: false }).limit(25),
+    supabase
+      .from("match_innings")
+      .select(
+        "id, innings_number, innings_type, batting_team_id, bowling_team_id, status, target_runs, total_runs, total_wickets, total_legal_balls, extras_total, penalty_runs, max_overs, current_striker_id, current_non_striker_id, current_bowler_id"
+      )
+      .eq("match_id", matchId)
+      .order("innings_number", { ascending: true }),
+    supabase
+      .from("player_match_batting_stats")
+      .select(
+        "match_innings_id, player_id, runs, balls_faced, fours, sixes, strike_rate, is_out, dismissal_text, players(full_name)"
+      )
+      .eq("match_id", matchId)
+      .order("batting_order", { ascending: true }),
+    supabase
+      .from("player_match_bowling_stats")
+      .select(
+        "match_innings_id, player_id, overs_display, legal_balls, maidens, runs_conceded, wickets, wides, no_balls, economy, players(full_name)"
+      )
+      .eq("match_id", matchId),
+    supabase
+      .from("deliveries")
+      .select(
+        "id, match_innings_id, sequence_no, over_number, ball_in_over, striker_id, non_striker_id, is_legal_delivery, runs_off_bat, extras_runs, total_runs, commentary, is_voided"
+      )
+      .eq("match_id", matchId)
+      .order("sequence_no", { ascending: true }),
+    supabase
+      .from("match_events")
+      .select("id, event_type, summary, created_at")
+      .eq("match_id", matchId)
+      .order("created_at", { ascending: false })
+      .limit(25),
   ]);
+
+  const deliveryIds = ((delRes.data ?? []) as Array<{ id: string }>).map((d) => d.id);
+  const [extrasRes, wktRes] =
+    deliveryIds.length > 0
+      ? await Promise.all([
+          supabase
+            .from("delivery_extras")
+            .select("delivery_id, extra_type, runs")
+            .in("delivery_id", deliveryIds),
+          supabase
+            .from("delivery_wickets")
+            .select("delivery_id, dismissed_player_id, dismissal_type")
+            .in("delivery_id", deliveryIds),
+        ])
+      : [{ data: [] }, { data: [] }];
 
   const teamMap = new Map<string, { name: string; code: string }>();
   for (const tt of (teamsRes.data ?? []) as unknown as Array<{ id: string; teams?: Team | null }>) {

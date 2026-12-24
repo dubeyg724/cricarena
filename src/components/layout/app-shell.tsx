@@ -6,67 +6,39 @@ import { usePathname } from "next/navigation";
 import {
   BarChart3,
   CalendarDays,
-  ChevronRight,
-  FileText,
   Gavel,
   LayoutDashboard,
   LogOut,
   Menu,
-  ShieldCheck,
+  Settings,
   Trophy,
   User,
   UserPlus,
   Users,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ROLE_DEFINITIONS } from "@/lib/auth/rbac";
 import { signOutAction } from "@/app/actions/auth.actions";
 import type { RoleCode } from "@/domain/types/database";
 
-import type { LucideIcon } from "lucide-react";
+type NavKey =
+  | "dashboard"
+  | "tournaments"
+  | "players"
+  | "teams"
+  | "auction"
+  | "matches"
+  | "statistics"
+  | "settings";
 
 interface NavItem {
+  key: NavKey;
   href: string;
   label: string;
   icon: LucideIcon;
-  badge?: string;
-  adminOnly?: boolean;
 }
-
-const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
-  {
-    label: "Overview",
-    items: [
-      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-      { href: "/tournaments", label: "Tournaments & Seasons", icon: Trophy },
-    ],
-  },
-  {
-    label: "Personnel",
-    items: [
-      { href: "/players", label: "Players & Registrations", icon: UserPlus },
-      { href: "/register", label: "Self-Register", icon: UserPlus },
-      { href: "/teams", label: "Teams & Squads", icon: Users },
-      { href: "/profile", label: "My Profile", icon: User },
-    ],
-  },
-  {
-    label: "Upcoming Modules",
-    items: [
-      { href: "/auctions", label: "Auction Config & Pool", icon: Gavel },
-      { href: "/matches", label: "Matches & Scoring", icon: CalendarDays },
-    ],
-  },
-  {
-    label: "Analytics & Control",
-    items: [
-      { href: "/stats", label: "Statistics & Table", icon: BarChart3 },
-      { href: "/reports", label: "Reports", icon: FileText },
-      { href: "/admin", label: "Users & Audit Logs", icon: ShieldCheck, adminOnly: true },
-    ],
-  },
-];
 
 export interface ShellUserSummary {
   id: string;
@@ -75,6 +47,7 @@ export interface ShellUserSummary {
   fullName: string;
   displayName: string | null;
   globalRoles: RoleCode[];
+  tournamentRoles?: Array<{ role: RoleCode }>;
   isSuperAdmin: boolean;
 }
 
@@ -84,6 +57,96 @@ interface AppShellProps {
   currentUser?: ShellUserSummary | null;
   pageTitle: string;
   pageSubtitle?: string;
+}
+
+function getVisibleNavKeys(
+  isConnected: boolean,
+  currentUser: ShellUserSummary | null | undefined
+): Set<NavKey> {
+  // Setup / disconnected preview mode shows full flat navigation
+  if (!isConnected) {
+    return new Set<NavKey>([
+      "dashboard",
+      "tournaments",
+      "players",
+      "teams",
+      "auction",
+      "matches",
+      "statistics",
+      "settings",
+    ]);
+  }
+
+  // Unauthenticated public viewer
+  if (!currentUser) {
+    return new Set<NavKey>(["tournaments", "players", "teams", "matches", "statistics"]);
+  }
+
+  // Global Super Admin sees everything
+  if (currentUser.isSuperAdmin) {
+    return new Set<NavKey>([
+      "dashboard",
+      "tournaments",
+      "players",
+      "teams",
+      "auction",
+      "matches",
+      "statistics",
+      "settings",
+    ]);
+  }
+
+  const roleSet = new Set<RoleCode>(currentUser.globalRoles);
+  for (const tr of currentUser.tournamentRoles ?? []) {
+    roleSet.add(tr.role);
+  }
+
+  const keys = new Set<NavKey>(["settings"]);
+
+  if (roleSet.has("tournament_admin")) {
+    keys.add("dashboard");
+    keys.add("tournaments");
+    keys.add("players");
+    keys.add("teams");
+    keys.add("auction");
+    keys.add("matches");
+    keys.add("statistics");
+    return keys;
+  }
+
+  if (roleSet.has("captain")) {
+    keys.add("dashboard");
+    keys.add("tournaments");
+    keys.add("teams");
+    keys.add("auction");
+    keys.add("matches");
+    keys.add("statistics");
+  }
+
+  if (roleSet.has("player")) {
+    keys.add("dashboard");
+    keys.add("tournaments");
+    keys.add("players");
+    keys.add("matches");
+    keys.add("statistics");
+  }
+
+  if (roleSet.has("scorer")) {
+    keys.add("dashboard");
+    keys.add("matches");
+    keys.add("statistics");
+  }
+
+  // Fallback for public_viewer or users without specialized roles
+  if (keys.size === 1) {
+    keys.add("tournaments");
+    keys.add("players");
+    keys.add("teams");
+    keys.add("matches");
+    keys.add("statistics");
+  }
+
+  return keys;
 }
 
 export function AppShell({
@@ -98,15 +161,32 @@ export function AppShell({
 
   const primaryRole = currentUser?.isSuperAdmin
     ? ROLE_DEFINITIONS.super_admin.shortLabel
-    : currentUser?.globalRoles[0]
-      ? ROLE_DEFINITIONS[currentUser.globalRoles[0]].shortLabel
-      : null;
+    : currentUser?.tournamentRoles?.[0]?.role
+      ? ROLE_DEFINITIONS[currentUser.tournamentRoles[0].role].shortLabel
+      : currentUser?.globalRoles[0]
+        ? ROLE_DEFINITIONS[currentUser.globalRoles[0]].shortLabel
+        : null;
 
-  const renderSidebarContent = () => (
+  const settingsHref = currentUser?.isSuperAdmin ? "/admin" : "/profile";
+  const visibleKeys = getVisibleNavKeys(isConnected, currentUser);
+
+  const allNavItems: NavItem[] = [
+    { key: "dashboard", href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+    { key: "tournaments", href: "/tournaments", label: "Tournaments", icon: Trophy },
+    { key: "players", href: "/players", label: "Players", icon: UserPlus },
+    { key: "teams", href: "/teams", label: "Teams", icon: Users },
+    { key: "auction", href: "/auctions", label: "Auction", icon: Gavel },
+    { key: "matches", href: "/matches", label: "Matches", icon: CalendarDays },
+    { key: "statistics", href: "/stats", label: "Statistics", icon: BarChart3 },
+    { key: "settings", href: settingsHref, label: "Settings", icon: Settings },
+  ];
+  const navItems = allNavItems.filter((item) => visibleKeys.has(item.key));
+
+  const sidebarContent = (
     <div className="flex h-full flex-col bg-[#0a1628] text-slate-200">
       <div className="flex h-16 items-center justify-between border-b border-white/10 px-5">
         <Link href="/" className="flex items-center gap-2.5" onClick={() => setMobileOpen(false)}>
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500 text-[#060e1a] shadow-sm">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500 text-[#060e1a]">
             <Trophy className="h-5 w-5" />
           </div>
           <div>
@@ -117,95 +197,59 @@ export function AppShell({
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white lg:hidden"
+          className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white lg:hidden"
           aria-label="Close navigation"
         >
           <X className="h-5 w-5" />
         </button>
       </div>
 
-      <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-5">
-        {NAV_GROUPS.map((group) => (
-          <div key={group.label}>
-            <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {group.label}
-            </p>
-            <ul className="space-y-1">
-              {group.items.map((item) => {
-                // Hide admin console link for non-super-admins once authenticated
-                if (item.adminOnly && isConnected && currentUser && !currentUser.isSuperAdmin) {
-                  return null;
-                }
-                const isActive =
-                  item.href === "/dashboard"
-                    ? pathname === "/dashboard"
-                    : pathname === item.href || pathname.startsWith(`${item.href}/`);
-                const Icon = item.icon;
-                return (
-                  <li key={item.href}>
-                    <Link
-                      href={item.href}
-                      onClick={() => setMobileOpen(false)}
-                      className={cn(
-                        "group flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                        isActive
-                          ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-500/30"
-                          : "text-slate-300 hover:bg-white/5 hover:text-white"
-                      )}
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <Icon
-                          className={cn(
-                            "h-4 w-4 shrink-0",
-                            isActive ? "text-emerald-400" : "text-slate-400 group-hover:text-slate-200"
-                          )}
-                        />
-                        <span>{item.label}</span>
-                      </span>
-                      {item.badge ? (
-                        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
-                          {item.badge}
-                        </span>
-                      ) : isActive ? (
-                        <ChevronRight className="h-3.5 w-3.5 text-emerald-400" />
-                      ) : null}
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        ))}
+      <nav aria-label="Sidebar navigation" className="flex-1 overflow-y-auto px-3 py-4">
+        <ul className="space-y-1">
+          {navItems.map((item) => {
+            const isActive =
+              item.key === "dashboard"
+                ? pathname === "/dashboard"
+                : item.key === "settings"
+                  ? pathname === "/admin" ||
+                    pathname.startsWith("/admin/") ||
+                    pathname === "/profile" ||
+                    pathname.startsWith("/profile/")
+                  : pathname === item.href || pathname.startsWith(`${item.href}/`);
+            const Icon = item.icon;
+            return (
+              <li key={item.key}>
+                <Link
+                  href={item.href}
+                  onClick={() => setMobileOpen(false)}
+                  className={cn(
+                    "flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                    isActive
+                      ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-500/30"
+                      : "text-slate-300 hover:bg-white/5 hover:text-white"
+                  )}
+                >
+                  <Icon
+                    className={cn(
+                      "h-4 w-4 shrink-0",
+                      isActive ? "text-emerald-400" : "text-slate-400"
+                    )}
+                  />
+                  <span>{item.label}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
       </nav>
 
       <div className="border-t border-white/10 p-4">
-        <div className="mb-3 rounded-lg bg-white/5 p-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-300">Supabase DB</span>
-            <span
-              className={cn(
-                "inline-flex items-center gap-1.5 text-[11px] font-semibold",
-                isConnected ? "text-emerald-400" : "text-amber-300"
-              )}
-            >
-              <span
-                className={cn(
-                  "h-2 w-2 rounded-full",
-                  isConnected ? "bg-emerald-400" : "bg-amber-400"
-                )}
-              />
-              {isConnected ? "Connected" : "Setup Needed"}
-            </span>
-          </div>
-          <p className="mt-1 text-[11px] text-slate-400">35 RLS tables · 6 RBAC roles</p>
-        </div>
-
         {currentUser ? (
           <div className="space-y-2">
             <Link
               href="/profile"
               onClick={() => setMobileOpen(false)}
-              className="block rounded-lg bg-white/5 px-3 py-2 hover:bg-white/10"
+              className="block rounded-lg bg-white/5 px-3 py-2 transition-colors hover:bg-white/10"
             >
               <p className="truncate text-xs font-semibold text-white">
                 {currentUser.displayName ?? currentUser.fullName}
@@ -235,7 +279,7 @@ export function AppShell({
             onClick={() => setMobileOpen(false)}
             className="flex h-9 w-full items-center justify-center rounded-lg border border-white/15 bg-white/5 text-xs font-medium text-white transition-colors hover:bg-white/10"
           >
-            Sign In / Create Account
+            Sign In / Sign Up
           </Link>
         )}
       </div>
@@ -244,29 +288,29 @@ export function AppShell({
 
   return (
     <div className="flex min-h-screen bg-[#f4f6f9]">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 lg:block">
-        {renderSidebarContent()}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 lg:block">
+        {sidebarContent}
       </aside>
 
       {mobileOpen ? (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
+            className="fixed inset-0 bg-slate-950/60"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 w-64 max-w-[80vw] shadow-2xl">
-            {renderSidebarContent()}
+          <aside className="relative z-10 w-60 max-w-[80vw] shadow-2xl transition-transform duration-200">
+            {sidebarContent}
           </aside>
         </div>
       ) : null}
 
-      <div className="flex flex-1 flex-col lg:pl-64">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur-sm sm:px-6 lg:px-8">
+      <div className="flex flex-1 flex-col lg:pl-60">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+              className="rounded-lg p-2 text-slate-600 transition-colors hover:bg-slate-100 lg:hidden"
               aria-label="Open navigation"
             >
               <Menu className="h-5 w-5" />
@@ -285,7 +329,7 @@ export function AppShell({
             {currentUser ? (
               <Link
                 href="/profile"
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-100"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200 transition-colors hover:bg-emerald-100"
               >
                 <User className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">

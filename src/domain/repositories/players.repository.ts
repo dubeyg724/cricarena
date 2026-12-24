@@ -46,13 +46,31 @@ export async function listPlayers(limit = 100): Promise<PlayerDirectoryEntry[]> 
   const supabase = await createServerSupabaseClient();
   if (!supabase) return [];
 
-  const [playersRes, profilesRes, regsRes] = await Promise.all([
-    supabase.from("players").select("*").order("created_at", { ascending: false }).limit(limit),
-    supabase.from("player_profiles").select("*"),
-    supabase.from("tournament_registrations").select("player_id"),
-  ]);
+  const playersRes = await supabase
+    .from("players")
+    .select(
+      "id, player_code, user_id, primary_email, primary_phone, full_name, date_of_birth, is_active, created_at"
+    )
+    .order("created_at", { ascending: false })
+    .limit(limit);
 
   if (playersRes.error) throw new Error(playersRes.error.message);
+  const players = (playersRes.data ?? []) as Player[];
+  if (players.length === 0) return [];
+
+  const playerIds = players.map((p) => p.id);
+  const [profilesRes, regsRes] = await Promise.all([
+    supabase
+      .from("player_profiles")
+      .select(
+        "player_id, avatar_url, jersey_number, specialization, batting_style, bowling_style, city, state, country, is_overseas, default_base_price_paise"
+      )
+      .in("player_id", playerIds),
+    supabase
+      .from("tournament_registrations")
+      .select("player_id")
+      .in("player_id", playerIds),
+  ]);
 
   const profileMap = new Map<string, PlayerProfile>();
   for (const pp of (profilesRes.data ?? []) as PlayerProfile[]) {
@@ -64,11 +82,116 @@ export async function listPlayers(limit = 100): Promise<PlayerDirectoryEntry[]> 
     countMap.set(r.player_id, (countMap.get(r.player_id) ?? 0) + 1);
   }
 
-  return ((playersRes.data ?? []) as Player[]).map((p) => ({
+  return players.map((p) => ({
     ...p,
     profile: profileMap.get(p.id) ?? null,
     tournamentsCount: countMap.get(p.id) ?? 0,
   }));
+}
+
+export interface PlayersPageResult {
+  items: PlayerDirectoryEntry[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+}
+
+export async function listPlayersPage(options: {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  specialization?: PlayerSpecialization | "all";
+}): Promise<PlayersPageResult> {
+  const supabase = await createServerSupabaseClient();
+  const pageSize = Math.min(Math.max(options.pageSize ?? 25, 1), 100);
+  const page = Math.max(options.page ?? 1, 1);
+
+  if (!supabase) {
+    return { items: [], totalCount: 0, page, pageSize };
+  }
+
+  const q = (options.search ?? "").trim();
+  const spec = options.specialization && options.specialization !== "all" ? options.specialization : null;
+
+  let filteredPlayerIds: string[] | null = null;
+  if (spec) {
+    const specRes = await supabase
+      .from("player_profiles")
+      .select("player_id")
+      .eq("specialization", spec);
+    if (specRes.error) throw new Error(specRes.error.message);
+    filteredPlayerIds = (specRes.data ?? []).map((r) => r.player_id);
+    if (filteredPlayerIds.length === 0) {
+      return { items: [], totalCount: 0, page, pageSize };
+    }
+  }
+
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+
+  let query = supabase
+    .from("players")
+    .select(
+      "id, player_code, user_id, primary_email, primary_phone, full_name, date_of_birth, is_active, created_at",
+      { count: "exact" }
+    )
+    .eq("is_active", true)
+    .order("created_at", { ascending: false })
+    .range(from, to);
+
+  if (filteredPlayerIds) {
+    query = query.in("id", filteredPlayerIds);
+  }
+  if (q) {
+    const safeQ = q.replaceAll(",", " ");
+    query = query.or(
+      `full_name.ilike.%${safeQ}%,player_code.ilike.%${safeQ}%,primary_email.ilike.%${safeQ}%,primary_phone.ilike.%${safeQ}%`
+    );
+  }
+
+  const playersRes = await query;
+  if (playersRes.error) throw new Error(playersRes.error.message);
+
+  const players = (playersRes.data ?? []) as Player[];
+  const totalCount = playersRes.count ?? 0;
+  if (players.length === 0) {
+    return { items: [], totalCount, page, pageSize };
+  }
+
+  const playerIds = players.map((p) => p.id);
+  const [profilesRes, regsRes] = await Promise.all([
+    supabase
+      .from("player_profiles")
+      .select(
+        "player_id, avatar_url, jersey_number, specialization, batting_style, bowling_style, city, state, country, is_overseas, default_base_price_paise"
+      )
+      .in("player_id", playerIds),
+    supabase
+      .from("tournament_registrations")
+      .select("player_id")
+      .in("player_id", playerIds),
+  ]);
+
+  const profileMap = new Map<string, PlayerProfile>();
+  for (const pp of (profilesRes.data ?? []) as PlayerProfile[]) {
+    profileMap.set(pp.player_id, pp);
+  }
+
+  const countMap = new Map<string, number>();
+  for (const r of (regsRes.data ?? []) as Array<{ player_id: string }>) {
+    countMap.set(r.player_id, (countMap.get(r.player_id) ?? 0) + 1);
+  }
+
+  return {
+    items: players.map((p) => ({
+      ...p,
+      profile: profileMap.get(p.id) ?? null,
+      tournamentsCount: countMap.get(p.id) ?? 0,
+    })),
+    totalCount,
+    page,
+    pageSize,
+  };
 }
 
 export async function getPlayerByUserId(userId: string): Promise<{

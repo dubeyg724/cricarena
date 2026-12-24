@@ -24,6 +24,14 @@
     html {
       scroll-behavior: auto;
     }
+
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 
   body {
@@ -53,7 +61,7 @@
   .no-print {
     display: none !important;
   }
-  .lg\:pl-64 {
+  .lg\:pl-60 {
     padding-left: 0 !important;
   }
   body {

@@ -58,7 +58,7 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
   const [manualReason, setManualReason] = React.useState("");
   const [showManual, setShowManual] = React.useState(false);
 
-  // Supabase Realtime subscription
+  // Supabase Realtime subscription with coalesced refresh to prevent bursts
   React.useEffect(() => {
     if (!isSupabaseConfigured()) {
       setRealtimeStatus("offline");
@@ -66,32 +66,41 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
     }
 
     const supabase = createBrowserSupabaseClient();
+    let refreshTimer: number | null = null;
+    const scheduleRefresh = () => {
+      if (refreshTimer !== null) return;
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        router.refresh();
+      }, 200);
+    };
+
     const channel = supabase
       .channel(`auction-room-${session.id}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "auction_sessions", filter: `id=eq.${session.id}` },
-        () => router.refresh()
+        scheduleRefresh
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "auction_players", filter: `auction_session_id=eq.${session.id}` },
-        () => router.refresh()
+        scheduleRefresh
       )
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "auction_bids", filter: `auction_session_id=eq.${session.id}` },
-        () => router.refresh()
+        scheduleRefresh
       )
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "auction_events", filter: `auction_session_id=eq.${session.id}` },
-        () => router.refresh()
+        scheduleRefresh
       )
       .on(
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "tournament_teams", filter: `tournament_id=eq.${session.tournamentId}` },
-        () => router.refresh()
+        scheduleRefresh
       )
       .subscribe((status) => {
         if (status === "SUBSCRIBED") setRealtimeStatus("live");
@@ -99,11 +108,12 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
       });
 
     return () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       supabase.removeChannel(channel);
     };
   }, [session.id, session.tournamentId, router]);
 
-  // Live countdown timer
+  // Live countdown timer (1s tick with immediate first render)
   React.useEffect(() => {
     if (!currentLot || currentLot.status !== "bidding") {
       setSecondsLeft(null);
@@ -123,7 +133,7 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
       setSecondsLeft(Math.max(0, diff));
     };
     update();
-    const id = window.setInterval(update, 500);
+    const id = window.setInterval(update, 1000);
     return () => window.clearInterval(id);
   }, [currentLot, session.status]);
 
@@ -187,7 +197,7 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
                 : "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/40"
             }`}
           >
-            <Radio className={`h-3.5 w-3.5 ${realtimeStatus === "live" ? "animate-pulse" : ""}`} />
+            <Radio className="h-3.5 w-3.5" />
             {realtimeStatus === "live" ? "REALTIME LIVE" : realtimeStatus.toUpperCase()}
           </span>
           <Badge className="bg-white/10 text-white ring-white/20 uppercase">

@@ -67,8 +67,8 @@ export default async function AdminPage() {
     <AppShell
       isConnected={true}
       currentUser={currentUser}
-      pageTitle="Users, Roles & Audit Logs"
-      pageSubtitle="Global Super Admin console — every change is validated in PostgreSQL and audit-logged"
+      pageTitle="Settings"
+      pageSubtitle="Global Super Admin console — player approvals, users, roles, and audit logs"
     >
       <UserManagementConsole
         users={users}

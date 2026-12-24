@@ -76,7 +76,9 @@ export async function listTournaments(status?: TournamentStatus): Promise<Tourna
 
   let query = supabase
     .from("tournaments")
-    .select("*")
+    .select(
+      "id, season_id, name, short_name, slug, season_label, format, overs_per_innings, status, city, venue_summary, banner_url, logo_url, description, currency_code, start_date, end_date, registration_opens_at, registration_closes_at, is_published, created_at"
+    )
     .order("created_at", { ascending: false });
 
   if (status) {
@@ -94,7 +96,9 @@ export async function listOpenTournaments(): Promise<Tournament[]> {
 
   const { data, error } = await supabase
     .from("tournaments")
-    .select("*")
+    .select(
+      "id, season_id, name, short_name, slug, season_label, format, overs_per_innings, status, city, venue_summary, banner_url, logo_url, description, currency_code, start_date, end_date, registration_opens_at, registration_closes_at, is_published, created_at"
+    )
     .eq("status", "registration_open")
     .order("start_date", { ascending: true });
 
@@ -297,7 +301,9 @@ export async function listTournamentRegistrations(
 
   let query = supabase
     .from("tournament_registrations")
-    .select("*, players(id, player_code, full_name, primary_email)")
+    .select(
+      "id, tournament_id, player_id, status, source, requested_base_price_paise, approved_base_price_paise, playing_role_snapshot, notes, rejection_reason, status_history, submitted_by, reviewed_by, reviewed_at, created_at, players(id, player_code, full_name, primary_email)"
+    )
     .eq("tournament_id", tournamentId)
     .order("created_at", { ascending: false });
 
