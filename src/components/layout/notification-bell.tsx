@@ -129,10 +129,8 @@ export function NotificationBell({
       setUnreadCount((c) => Math.max(0, c - 1));
       await markNotificationReadAction(item.id);
     }
-    if (item.entityType === "account_request" && item.type === "account_request_received") {
-      router.push("/account-requests");
-    } else if (item.entityType === "account_request") {
-      router.push("/account-requests");
+    if (item.entityType === "account_request") {
+      router.push("/players?tab=requests");
     }
   };
 

@@ -1,12 +1,10 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
-  Clock,
   Eye,
   Loader2,
   Plus,
@@ -81,19 +79,20 @@ export function UserManagementConsole({
   const [draftTournament, setDraftTournament] = React.useState<Record<string, string>>({});
   const [draftRole, setDraftRole] = React.useState<Record<string, RoleCode>>({});
 
-  const superAdminCount = React.useMemo(
-    () => users.filter((u) => u.globalRoles.includes("super_admin")).length,
+  // Pending player approval requests are managed exclusively under Players → Approval Requests
+  const managedUsers = React.useMemo(
+    () => users.filter((u) => u.status !== "pending_approval"),
     [users]
   );
 
-  const pendingCount = React.useMemo(
-    () => users.filter((u) => u.status === "pending_approval").length,
-    [users]
+  const superAdminCount = React.useMemo(
+    () => managedUsers.filter((u) => u.globalRoles.includes("super_admin")).length,
+    [managedUsers]
   );
 
   const filteredUsers = React.useMemo(() => {
     const q = search.trim().toLowerCase();
-    return users.filter((u) => {
+    return managedUsers.filter((u) => {
       const matchesQuery =
         !q ||
         u.fullName.toLowerCase().includes(q) ||
@@ -107,7 +106,7 @@ export function UserManagementConsole({
       const matchesStatus = statusFilter === "all" || u.status === statusFilter;
       return matchesQuery && matchesRole && matchesStatus;
     });
-  }, [users, search, roleFilter, statusFilter]);
+  }, [managedUsers, search, roleFilter, statusFilter]);
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget || !deleteConfirmed) return;
@@ -164,7 +163,7 @@ export function UserManagementConsole({
             }`}
           >
             <Users className="h-3.5 w-3.5" />
-            Users &amp; Roles ({users.length})
+            Users &amp; Roles ({managedUsers.length})
           </button>
           <button
             type="button"
@@ -211,7 +210,6 @@ export function UserManagementConsole({
             >
               <option value="all">All statuses</option>
               <option value="active">Active</option>
-              <option value="pending_approval">Pending Approval</option>
               <option value="suspended">Suspended</option>
               <option value="deactivated">Deactivated</option>
             </select>
@@ -238,21 +236,6 @@ export function UserManagementConsole({
 
       {tab === "users" ? (
         <div className="space-y-4">
-          {pendingCount > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 text-xs text-amber-950">
-              <span className="inline-flex items-center gap-2 font-medium">
-                <Clock className="h-4 w-4 text-amber-700" />
-                {pendingCount} pending player account request(s) awaiting review.
-              </span>
-              <Link
-                href="/account-requests"
-                className="font-semibold text-amber-900 underline hover:text-amber-700"
-              >
-                Open Account Requests →
-              </Link>
-            </div>
-          ) : null}
-
           {filteredUsers.map((user) => {
             const selectedTourId = draftTournament[user.id] ?? tournaments[0]?.id ?? "";
             const selectedRole = draftRole[user.id] ?? "tournament_admin";

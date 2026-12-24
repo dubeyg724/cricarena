@@ -13,7 +13,6 @@ import {
   Settings,
   Trophy,
   User,
-  UserCheck,
   UserPlus,
   Users,
   X,
@@ -34,7 +33,6 @@ type NavKey =
   | "auction"
   | "matches"
   | "statistics"
-  | "account_requests"
   | "settings";
 
 interface NavItem {
@@ -163,7 +161,6 @@ function getVisibleNavKeys(
       "auction",
       "matches",
       "statistics",
-      "account_requests",
       "settings",
     ]);
   }
@@ -181,7 +178,6 @@ function getVisibleNavKeys(
       "auction",
       "matches",
       "statistics",
-      "account_requests",
       "settings",
     ]);
   }
@@ -269,18 +265,17 @@ export function AppShell({
   const allNavItems: NavItem[] = [
     { key: "dashboard", href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
     { key: "tournaments", href: "/tournaments", label: "Tournaments", icon: Trophy },
-    { key: "players", href: "/players", label: "Players", icon: UserPlus },
+    {
+      key: "players",
+      href: "/players",
+      label: "Players",
+      icon: UserPlus,
+      badgeCount: currentUser?.isSuperAdmin ? pendingRequestsCount : 0,
+    },
     { key: "teams", href: "/teams", label: "Teams", icon: Users },
     { key: "auction", href: "/auctions", label: "Auction", icon: Gavel },
     { key: "matches", href: "/matches", label: "Matches", icon: CalendarDays },
     { key: "statistics", href: "/stats", label: "Statistics", icon: BarChart3 },
-    {
-      key: "account_requests",
-      href: "/account-requests",
-      label: "Account Requests",
-      icon: UserCheck,
-      badgeCount: pendingRequestsCount,
-    },
     { key: "settings", href: settingsHref, label: "Settings", icon: Settings },
   ];
   const navItems = allNavItems.filter((item) => visibleKeys.has(item.key));

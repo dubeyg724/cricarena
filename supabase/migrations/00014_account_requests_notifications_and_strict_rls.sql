@@ -780,3 +780,6 @@ $$;
 
 REVOKE ALL ON FUNCTION public.prepare_user_for_permanent_delete(UUID, UUID) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.prepare_user_for_permanent_delete(UUID, UUID) TO service_role;
+
+-- Reload PostgREST schema cache so new tables and RPCs are immediately visible
+NOTIFY pgrst, 'reload schema';
