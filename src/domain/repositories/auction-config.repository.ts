@@ -109,8 +109,8 @@ export async function listAuctionSessionsWithConfig(
     fixedBidIncrementPaise: Number(s.auction_settings?.fixed_bid_increment_paise ?? 2500000),
     minSquadSize: s.auction_settings?.min_squad_size ?? 11,
     maxSquadSize: s.auction_settings?.max_squad_size ?? 18,
-    timerSeconds: s.auction_settings?.timer_seconds ?? 30,
-    antiSnipeExtendSeconds: s.auction_settings?.anti_snipe_extend_seconds ?? 10,
+    timerSeconds: s.auction_settings?.timer_seconds ?? 60,
+    antiSnipeExtendSeconds: s.auction_settings?.anti_snipe_extend_seconds ?? 60,
     participatingTeamIds: s.auction_settings?.participating_team_ids ?? [],
     poolCount: counts.get(s.id) ?? 0,
   }));

@@ -55,8 +55,8 @@ export const upsertAuctionConfigSchema = z.object({
   fixedBidIncrementPaise: positivePaiseSchema,
   minSquadSize: z.number().int().min(1).max(25),
   maxSquadSize: z.number().int().min(1).max(30),
-  timerSeconds: z.number().int().min(5).max(300),
-  antiSnipeExtendSeconds: z.number().int().min(0).max(60).default(10),
+  timerSeconds: z.number().int().min(5).max(300).default(60),
+  antiSnipeExtendSeconds: z.number().int().min(0).max(60).default(60),
   participatingTeamIds: z.array(uuidSchema),
 }).refine((d) => d.maxSquadSize >= d.minSquadSize, {
   message: "Max squad size must be >= min squad size.",

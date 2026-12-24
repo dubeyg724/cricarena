@@ -67,6 +67,7 @@ export interface LiveEventDTO {
 }
 
 export interface LiveAuctionState {
+  serverTime: string;
   session: {
     id: string;
     tournamentId: string;
@@ -74,6 +75,7 @@ export interface LiveAuctionState {
     name: string;
     status: AuctionSessionStatus;
     currentLotPlayerId: string | null;
+    currentBidEndsAt: string | null;
     fixedBidIncrementPaise: number;
     minSquadSize: number;
     maxSquadSize: number;
@@ -113,15 +115,19 @@ export async function getLiveAuctionState(sessionId: string): Promise<LiveAuctio
 
   const tournamentId = sessionRow.tournament_id as string;
 
-  const [lotsRes, teamsRes, membersRes, profilesRes, eventsRes] = await Promise.all([
+  const [lotsRes, teamsRes, membersRes, eventsRes] = await Promise.all([
     supabase
       .from("auction_players")
-      .select("*, players(id, player_code, full_name)")
+      .select(
+        "id, lot_number, set_name, player_id, base_price_paise, status, current_highest_bid_paise, current_highest_team_id, bid_sequence, lot_ends_at, paused_remaining_seconds, reopened_count, players(id, player_code, full_name)"
+      )
       .eq("auction_session_id", sessionId)
       .order("lot_number", { ascending: true }),
     supabase
       .from("tournament_teams")
-      .select("*, teams(*)")
+      .select(
+        "id, captain_user_id, initial_purse_paise, spent_purse_paise, remaining_purse_paise, min_squad_size, max_squad_size, teams(id, name, short_code, primary_color)"
+      )
       .eq("tournament_id", tournamentId)
       .order("created_at", { ascending: true }),
     supabase
@@ -130,15 +136,23 @@ export async function getLiveAuctionState(sessionId: string): Promise<LiveAuctio
       .eq("tournament_id", tournamentId)
       .eq("is_active", true),
     supabase
-      .from("player_profiles")
-      .select("player_id, avatar_url, specialization, batting_style, bowling_style, city"),
-    supabase
       .from("auction_events")
       .select("id, event_type, summary, created_at")
       .eq("auction_session_id", sessionId)
       .order("created_at", { ascending: false })
       .limit(30),
   ]);
+
+  const lotPlayerIds = Array.from(
+    new Set(((lotsRes.data ?? []) as Array<{ player_id: string }>).map((l) => l.player_id))
+  );
+  const profilesRes =
+    lotPlayerIds.length > 0
+      ? await supabase
+          .from("player_profiles")
+          .select("player_id, avatar_url, specialization, batting_style, bowling_style, city")
+          .in("player_id", lotPlayerIds)
+      : { data: [] };
 
   const profMap = new Map<
     string,
@@ -156,7 +170,10 @@ export async function getLiveAuctionState(sessionId: string): Promise<LiveAuctio
   }
 
   const teamInfoMap = new Map<string, { name: string; shortCode: string }>();
-  for (const tt of (teamsRes.data ?? []) as Array<{ id: string; teams?: Team | null }>) {
+  for (const tt of (teamsRes.data ?? []) as unknown as Array<{
+    id: string;
+    teams?: Pick<Team, "name" | "short_code"> | null;
+  }>) {
     teamInfoMap.set(tt.id, {
       name: tt.teams?.name ?? "Team",
       shortCode: tt.teams?.short_code ?? "TM",
@@ -276,7 +293,7 @@ export async function getLiveAuctionState(sessionId: string): Promise<LiveAuctio
 
   const participatingIds = settings.participating_team_ids ?? [];
   const teams: LiveTeamPurseDTO[] = (
-    (teamsRes.data ?? []) as Array<{
+    (teamsRes.data ?? []) as unknown as Array<{
       id: string;
       captain_user_id: string | null;
       initial_purse_paise: number;
@@ -284,7 +301,7 @@ export async function getLiveAuctionState(sessionId: string): Promise<LiveAuctio
       remaining_purse_paise: number;
       min_squad_size: number;
       max_squad_size: number;
-      teams?: Team | null;
+      teams?: Pick<Team, "id" | "name" | "short_code" | "primary_color"> | null;
     }>
   )
     .filter((tt) => participatingIds.length === 0 || participatingIds.includes(tt.id))
@@ -314,6 +331,7 @@ export async function getLiveAuctionState(sessionId: string): Promise<LiveAuctio
     });
 
   return {
+    serverTime: new Date().toISOString(),
     session: {
       id: sessionRow.id,
       tournamentId,
@@ -321,11 +339,13 @@ export async function getLiveAuctionState(sessionId: string): Promise<LiveAuctio
       name: sessionRow.name,
       status: sessionRow.status as AuctionSessionStatus,
       currentLotPlayerId: sessionRow.current_lot_player_id,
+      currentBidEndsAt:
+        (sessionRow.current_bid_ends_at as string | null | undefined) ?? currentLot?.lotEndsAt ?? null,
       fixedBidIncrementPaise: Number(settings.fixed_bid_increment_paise ?? 2500000),
       minSquadSize: settings.min_squad_size ?? 11,
       maxSquadSize: settings.max_squad_size ?? 18,
-      timerSeconds: settings.timer_seconds ?? 30,
-      antiSnipeExtendSeconds: settings.anti_snipe_extend_seconds ?? 10,
+      timerSeconds: settings.timer_seconds ?? 60,
+      antiSnipeExtendSeconds: settings.anti_snipe_extend_seconds ?? 60,
       reserveMinPurseForSquad: reserveEnabled,
       participatingTeamIds: participatingIds,
     },

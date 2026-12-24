@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   Ban,
@@ -40,17 +39,32 @@ interface LiveAuctionRoomProps {
 }
 
 export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRoomProps) {
-  const router = useRouter();
-  const { session, lots, currentLot, bidsForCurrentLot, teams, events } = state;
+  const [auctionState, setAuctionState] = React.useState<LiveAuctionState>(state);
+  const { session, lots, currentLot, bidsForCurrentLot, teams, events } = auctionState;
+
+  // Synchronize client clock offset with authoritative server UTC timestamp
+  const clockOffsetMsRef = React.useRef<number>(
+    new Date(state.serverTime).getTime() - Date.now()
+  );
+  const inFlightRef = React.useRef(false);
+  const pendingFetchRef = React.useRef(false);
+  const channelRef = React.useRef<ReturnType<
+    ReturnType<typeof createBrowserSupabaseClient>["channel"]
+  > | null>(null);
+  const prevStateRef = React.useRef<LiveAuctionState>(state);
 
   const myCaptainTeam = React.useMemo(
     () => (currentUserId ? teams.find((t) => t.captainUserId === currentUserId) ?? null : null),
     [teams, currentUserId]
   );
+  const myCaptainTeamIdRef = React.useRef<string | null>(myCaptainTeam?.id ?? null);
+  React.useEffect(() => {
+    myCaptainTeamIdRef.current = myCaptainTeam?.id ?? null;
+  }, [myCaptainTeam?.id]);
 
   const [realtimeStatus, setRealtimeStatus] = React.useState<"connecting" | "live" | "offline">("connecting");
   const [busy, setBusy] = React.useState<string | null>(null);
-  const [feedback, setFeedback] = React.useState<{ type: "ok" | "err"; msg: string } | null>(null);
+  const [feedback, setFeedback] = React.useState<{ type: "ok" | "err" | "info"; msg: string } | null>(null);
   const [secondsLeft, setSecondsLeft] = React.useState<number | null>(null);
   const [customBidINR, setCustomBidINR] = React.useState("");
   const [manualTeamId, setManualTeamId] = React.useState(teams[0]?.id ?? "");
@@ -58,7 +72,80 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
   const [manualReason, setManualReason] = React.useState("");
   const [showManual, setShowManual] = React.useState(false);
 
-  // Supabase Realtime subscription with coalesced refresh to prevent bursts
+  // Sync props if SSR ever reloads (e.g. manual refresh)
+  React.useEffect(() => {
+    clockOffsetMsRef.current = new Date(state.serverTime).getTime() - Date.now();
+    prevStateRef.current = state;
+    setAuctionState(state);
+  }, [state]);
+
+  // Lightweight JSON state fetcher (coalesces concurrent bursts, zero full-page reload)
+  const fetchLatestState = React.useCallback(async () => {
+    if (inFlightRef.current) {
+      pendingFetchRef.current = true;
+      return;
+    }
+    inFlightRef.current = true;
+    try {
+      const res = await fetch(`/api/auctions/${session.id}/state`, {
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) return;
+      const next = (await res.json()) as LiveAuctionState;
+      clockOffsetMsRef.current = new Date(next.serverTime).getTime() - Date.now();
+
+      const prev = prevStateRef.current;
+      const prevLot = prev.currentLot;
+      const nextLot = next.currentLot;
+      const myTeamId = myCaptainTeamIdRef.current;
+
+      // Provide live contextual feedback when state changes from remote participants
+      if (prev.session.status === "live" && next.session.status === "paused") {
+        setFeedback({ type: "info", msg: "Auction paused by Super Admin. Timer is preserved." });
+      } else if (prev.session.status === "paused" && next.session.status === "live") {
+        setFeedback({ type: "ok", msg: "Auction resumed!" });
+      } else if (prev.session.status !== "completed" && next.session.status === "completed") {
+        setFeedback({ type: "info", msg: "Auction completed." });
+      } else if (
+        prevLot &&
+        nextLot &&
+        prevLot.id === nextLot.id &&
+        nextLot.bidSequence > prevLot.bidSequence &&
+        nextLot.currentHighestBidPaise !== null
+      ) {
+        if (myTeamId && nextLot.currentHighestTeamId === myTeamId) {
+          setFeedback({
+            type: "ok",
+            msg: `Your team holds the highest bid (${formatINR(nextLot.currentHighestBidPaise)})! Timer reset to ${next.session.timerSeconds}s.`,
+          });
+        } else if (myTeamId && prevLot.currentHighestTeamId === myTeamId) {
+          setFeedback({
+            type: "err",
+            msg: `Outbid! ${nextLot.currentHighestTeamName ?? "Another team"} bid ${formatINR(nextLot.currentHighestBidPaise)}. Timer reset to ${next.session.timerSeconds}s.`,
+          });
+        } else {
+          setFeedback({
+            type: "info",
+            msg: `New bid: ${nextLot.currentHighestTeamName ?? "Team"} — ${formatINR(nextLot.currentHighestBidPaise)}. Timer reset to ${next.session.timerSeconds}s.`,
+          });
+        }
+      }
+
+      prevStateRef.current = next;
+      setAuctionState(next);
+    } catch {
+      // Keep current state intact during brief network drops; reconnect resyncs automatically
+    } finally {
+      inFlightRef.current = false;
+      if (pendingFetchRef.current) {
+        pendingFetchRef.current = false;
+        void fetchLatestState();
+      }
+    }
+  }, [session.id]);
+
+  // Supabase Realtime subscription (postgres_changes + fast broadcast ping + reconnect sync)
   React.useEffect(() => {
     if (!isSupabaseConfigured()) {
       setRealtimeStatus("offline");
@@ -66,54 +153,92 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
     }
 
     const supabase = createBrowserSupabaseClient();
-    let refreshTimer: number | null = null;
-    const scheduleRefresh = () => {
-      if (refreshTimer !== null) return;
-      refreshTimer = window.setTimeout(() => {
-        refreshTimer = null;
-        router.refresh();
-      }, 200);
+    let fetchTimer: number | null = null;
+    const scheduleSync = () => {
+      if (fetchTimer !== null) return;
+      fetchTimer = window.setTimeout(() => {
+        fetchTimer = null;
+        void fetchLatestState();
+      }, 120);
     };
 
     const channel = supabase
-      .channel(`auction-room-${session.id}`)
+      .channel(`auction-room-${session.id}`, {
+        config: { broadcast: { self: false } },
+      })
+      .on("broadcast", { event: "sync" }, () => {
+        void fetchLatestState();
+      })
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "auction_sessions", filter: `id=eq.${session.id}` },
-        scheduleRefresh
+        scheduleSync
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "auction_players", filter: `auction_session_id=eq.${session.id}` },
-        scheduleRefresh
+        scheduleSync
       )
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "auction_bids", filter: `auction_session_id=eq.${session.id}` },
-        scheduleRefresh
+        scheduleSync
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "auction_results", filter: `tournament_id=eq.${session.tournamentId}` },
+        scheduleSync
       )
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "auction_events", filter: `auction_session_id=eq.${session.id}` },
-        scheduleRefresh
+        scheduleSync
       )
       .on(
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "tournament_teams", filter: `tournament_id=eq.${session.tournamentId}` },
-        scheduleRefresh
+        scheduleSync
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "team_members", filter: `tournament_id=eq.${session.tournamentId}` },
+        scheduleSync
       )
       .subscribe((status) => {
-        if (status === "SUBSCRIBED") setRealtimeStatus("live");
-        else if (status === "CLOSED" || status === "CHANNEL_ERROR") setRealtimeStatus("offline");
+        if (status === "SUBSCRIBED") {
+          setRealtimeStatus("live");
+          // Immediately resync authoritative state upon initial connect & every reconnect
+          void fetchLatestState();
+        } else if (status === "CLOSED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setRealtimeStatus("offline");
+        }
       });
 
+    channelRef.current = channel;
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void fetchLatestState();
+      }
+    };
+    const handleOnline = () => {
+      void fetchLatestState();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("online", handleOnline);
+
     return () => {
-      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      if (fetchTimer !== null) window.clearTimeout(fetchTimer);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("online", handleOnline);
+      channelRef.current = null;
       supabase.removeChannel(channel);
     };
-  }, [session.id, session.tournamentId, router]);
+  }, [session.id, session.tournamentId, fetchLatestState]);
 
-  // Live countdown timer (1s tick with immediate first render)
+  // Server-authoritative countdown display (uses synced clock offset; zero DB polling)
+  const activeDeadline = currentLot?.lotEndsAt ?? session.currentBidEndsAt ?? null;
   React.useEffect(() => {
     if (!currentLot || currentLot.status !== "bidding") {
       setSecondsLeft(null);
@@ -123,19 +248,21 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
       setSecondsLeft(currentLot.pausedRemainingSeconds ?? null);
       return;
     }
-    if (!currentLot.lotEndsAt) {
+    if (!activeDeadline) {
       setSecondsLeft(null);
       return;
     }
 
+    const deadlineMs = new Date(activeDeadline).getTime();
     const update = () => {
-      const diff = Math.ceil((new Date(currentLot.lotEndsAt!).getTime() - Date.now()) / 1000);
+      const syncedNow = Date.now() + clockOffsetMsRef.current;
+      const diff = Math.ceil((deadlineMs - syncedNow) / 1000);
       setSecondsLeft(Math.max(0, diff));
     };
     update();
-    const id = window.setInterval(update, 1000);
+    const id = window.setInterval(update, 500);
     return () => window.clearInterval(id);
-  }, [currentLot, session.status]);
+  }, [currentLot, session.status, activeDeadline]);
 
   const minNextBidPaise = React.useMemo(() => {
     if (!currentLot) return 0;
@@ -154,10 +281,18 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
     setBusy(null);
     if (!res.success) {
       setFeedback({ type: "err", msg: res.error ?? "Action failed." });
+      // Resync state immediately so rejected/stale bids see the latest authoritative bid
+      void fetchLatestState();
       return;
     }
     setFeedback({ type: "ok", msg: okMsg });
-    router.refresh();
+    // Fetch fresh authoritative state & ping all connected peers immediately
+    await fetchLatestState();
+    channelRef.current?.send({
+      type: "broadcast",
+      event: "sync",
+      payload: { sessionId: session.id, at: Date.now() },
+    });
   };
 
   const handleCaptainBid = (amountPaise: number) => {
@@ -267,7 +402,9 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
           className={`flex items-start gap-2 rounded-lg border p-3 text-xs font-medium ${
             feedback.type === "ok"
               ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-              : "border-rose-200 bg-rose-50 text-rose-800"
+              : feedback.type === "info"
+                ? "border-sky-200 bg-sky-50 text-sky-900"
+                : "border-rose-200 bg-rose-50 text-rose-800"
           }`}
         >
           {feedback.type === "ok" ? (
@@ -315,21 +452,40 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
                     </div>
                   </div>
 
-                  {/* Timer */}
-                  <div className="flex flex-col items-center justify-center rounded-xl bg-white/10 px-5 py-3 text-center ring-1 ring-white/20">
+                  {/* Server-Authoritative Timer */}
+                  <div
+                    className={`flex flex-col items-center justify-center rounded-xl px-5 py-3 text-center ring-1 ${
+                      secondsLeft === 0 && session.status === "live" && currentLot.status === "bidding"
+                        ? "bg-rose-500/20 ring-rose-400/50"
+                        : secondsLeft !== null && secondsLeft < 10 && session.status === "live"
+                          ? "bg-amber-500/20 ring-amber-400/50"
+                          : "bg-white/10 ring-white/20"
+                    }`}
+                  >
                     <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-300">
                       <Clock className="h-3 w-3" />
-                      {session.status === "paused" ? "Paused" : "Lot Timer"}
+                      {session.status === "paused"
+                        ? "Paused"
+                        : secondsLeft === 0 && currentLot.status === "bidding"
+                          ? "Expired"
+                          : "Bid Timer"}
                     </span>
                     <span
                       className={`tabular-nums mt-0.5 text-3xl font-bold ${
-                        secondsLeft !== null && secondsLeft <= 5 && session.status === "live"
-                          ? "text-rose-400"
-                          : "text-emerald-300"
+                        secondsLeft === 0 && session.status === "live" && currentLot.status === "bidding"
+                          ? "text-rose-300"
+                          : secondsLeft !== null && secondsLeft < 10 && session.status === "live"
+                            ? "text-amber-300"
+                            : "text-emerald-300"
                       }`}
                     >
                       {secondsLeft !== null ? `${secondsLeft}s` : "—"}
                     </span>
+                    {secondsLeft === 0 && session.status === "live" && currentLot.status === "bidding" ? (
+                      <span className="mt-0.5 text-[10px] font-semibold text-rose-200">
+                        Pending Settlement
+                      </span>
+                    ) : null}
                   </div>
                 </div>
 

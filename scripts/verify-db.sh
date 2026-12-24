@@ -1112,4 +1112,93 @@ BEGIN
 END $$;
 SQL
 
+echo "12) Running 60s Server-Authoritative Auction Timer & Deadline Reset Tests..."
+$PSQL <<'SQL'
+DO $$
+DECLARE
+  v_super UUID := '10000000-0000-4000-8000-000000000001';
+  v_cap_a UUID := '10000000-0000-4000-8000-000000000003';
+  v_t_mpl UUID := '30000000-0000-4000-8000-000000000001';
+  v_tt_titans UUID := '50000000-0000-4000-8000-000000000001';
+  v_tt_royals UUID := '50000000-0000-4000-8000-000000000002';
+  v_reg_devansh UUID := '70000000-0000-4000-8000-000000000005';
+  v_sess_id UUID;
+  v_lot_id UUID;
+  v_timer INT;
+  v_sess_deadline TIMESTAMPTZ;
+  v_lot_deadline TIMESTAMPTZ;
+  v_rem INT;
+  v_err TEXT;
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, TRUE);
+
+  -- Create session with default 60s timer
+  SELECT id INTO v_sess_id FROM public.upsert_auction_configuration(
+    NULL, v_t_mpl, '60s Realtime Test', 'Default timer check', now(),
+    5000000000, 50000, 11, 16, 60, 60, ARRAY[v_tt_titans, v_tt_royals]
+  );
+
+  SELECT timer_seconds INTO v_timer FROM public.auction_settings WHERE auction_session_id = v_sess_id;
+  ASSERT v_timer = 60, format('Expected default timer_seconds = 60, got %s', v_timer);
+
+  -- Verify column default on auction_settings is 60
+  ASSERT (
+    SELECT column_default::text FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'auction_settings' AND column_name = 'timer_seconds'
+  ) LIKE '%60%', 'auction_settings.timer_seconds default must be 60';
+
+  SELECT id INTO v_lot_id FROM public.add_approved_player_to_auction(v_sess_id, v_reg_devansh, 200000, '60s Set');
+  PERFORM public.control_auction_session(v_sess_id, 'start');
+  PERFORM public.finalize_auction_lot(v_lot_id, 'start_bidding', NULL, NULL, NULL);
+
+  -- Verify session deadline matches lot deadline (~60s ahead)
+  SELECT current_bid_ends_at INTO v_sess_deadline FROM public.auction_sessions WHERE id = v_sess_id;
+  SELECT lot_ends_at INTO v_lot_deadline FROM public.auction_players WHERE id = v_lot_id;
+  ASSERT v_sess_deadline IS NOT NULL AND v_sess_deadline = v_lot_deadline,
+    'auction_sessions.current_bid_ends_at must sync with lot_ends_at';
+  v_rem := CEIL(EXTRACT(EPOCH FROM (v_sess_deadline - timezone('utc', now()))));
+  ASSERT v_rem BETWEEN 55 AND 62, format('Expected ~60s remaining on start, got %s', v_rem);
+
+  -- Simulate timer running low (8s left) then verify accepted bid resets deadline back to ~60s
+  UPDATE public.auction_players SET lot_ends_at = timezone('utc', now()) + interval '8 seconds' WHERE id = v_lot_id;
+  PERFORM set_config('request.jwt.claim.sub', v_cap_a::text, TRUE);
+  PERFORM public.place_auction_bid(v_lot_id, v_tt_titans, 200000, 0);
+
+  SELECT current_bid_ends_at INTO v_sess_deadline FROM public.auction_sessions WHERE id = v_sess_id;
+  v_rem := CEIL(EXTRACT(EPOCH FROM (v_sess_deadline - timezone('utc', now()))));
+  ASSERT v_rem BETWEEN 55 AND 62, format('Accepted bid must reset deadline to ~60s, got %s', v_rem);
+
+  -- Stale sequence conflict includes latest bid text
+  BEGIN
+    PERFORM public.place_auction_bid(v_lot_id, v_tt_titans, 250000, 0);
+    RAISE EXCEPTION 'Should reject stale sequence';
+  EXCEPTION WHEN serialization_failure THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    ASSERT v_err LIKE '%latest bid:%', format('Expected latest bid in conflict message, got: %s', v_err);
+  END;
+
+  -- Expired deadline rejects late bids cleanly
+  UPDATE public.auction_players SET lot_ends_at = timezone('utc', now()) - interval '2 seconds' WHERE id = v_lot_id;
+  BEGIN
+    PERFORM public.place_auction_bid(v_lot_id, v_tt_titans, 250000, 1);
+    RAISE EXCEPTION 'Should reject bid after timer expired';
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    ASSERT v_err LIKE '%expired%', format('Expected expired error, got: %s', v_err);
+  END;
+
+  -- Pause clears session deadline & preserves remaining seconds; resume restores deadline
+  UPDATE public.auction_players SET lot_ends_at = timezone('utc', now()) + interval '35 seconds' WHERE id = v_lot_id;
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, TRUE);
+  PERFORM public.control_auction_session(v_sess_id, 'pause');
+  ASSERT (SELECT current_bid_ends_at FROM public.auction_sessions WHERE id = v_sess_id) IS NULL,
+    'Pause must clear session current_bid_ends_at';
+  PERFORM public.control_auction_session(v_sess_id, 'resume');
+  ASSERT (SELECT current_bid_ends_at FROM public.auction_sessions WHERE id = v_sess_id) IS NOT NULL,
+    'Resume must restore session current_bid_ends_at';
+
+  RAISE NOTICE 'ALL 60s SERVER-AUTHORITATIVE AUCTION TIMER TESTS PASSED!';
+END $$;
+SQL
+
 echo "Database verification succeeded!"

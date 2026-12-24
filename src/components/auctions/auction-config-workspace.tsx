@@ -73,8 +73,8 @@ export function AuctionConfigWorkspace({
     fixedIncrementINR: String((activeSession?.fixedBidIncrementPaise ?? 2500000) / 100),
     minSquadSize: activeSession?.minSquadSize ?? 11,
     maxSquadSize: activeSession?.maxSquadSize ?? 18,
-    timerSeconds: activeSession?.timerSeconds ?? 30,
-    antiSnipeExtendSeconds: activeSession?.antiSnipeExtendSeconds ?? 10,
+    timerSeconds: activeSession?.timerSeconds ?? 60,
+    antiSnipeExtendSeconds: activeSession?.antiSnipeExtendSeconds ?? 60,
     participatingTeamIds:
       activeSession?.participatingTeamIds && activeSession.participatingTeamIds.length > 0
         ? activeSession.participatingTeamIds
@@ -247,8 +247,8 @@ export function AuctionConfigWorkspace({
                 fixedIncrementINR: "25000",
                 minSquadSize: 11,
                 maxSquadSize: 18,
-                timerSeconds: 30,
-                antiSnipeExtendSeconds: 10,
+                timerSeconds: 60,
+                antiSnipeExtendSeconds: 60,
                 participatingTeamIds: teams.map((t) => t.id),
               });
             }}
