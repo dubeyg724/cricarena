@@ -21,12 +21,14 @@ import {
   undoLastDelivery,
 } from "@/domain/repositories/scoring.repository";
 import type { ActionResult } from "@/domain/types/database";
+import { assertSuperAdminAction } from "@/lib/auth/session";
 import { getErrorMessage } from "@/lib/utils";
 
 export async function createMatchAction(input: unknown): Promise<ActionResult<{ id: string }>> {
   const parsed = createMatchSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid match." };
   try {
+    await assertSuperAdminAction();
     const match = await createMatch({
       ...parsed.data,
       title: parsed.data.title || undefined,

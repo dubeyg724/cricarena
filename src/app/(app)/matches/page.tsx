@@ -33,14 +33,7 @@ export default async function MatchesPage({
         ])
       : [[], []];
 
-  const isAdmin =
-    Boolean(currentUser?.isSuperAdmin) ||
-    Boolean(
-      selectedTournamentId &&
-        currentUser?.tournamentRoles.some(
-          (tr) => tr.tournamentId === selectedTournamentId && tr.role === "tournament_admin"
-        )
-    );
+  const isAdmin = Boolean(currentUser?.isSuperAdmin);
 
   return (
     <>

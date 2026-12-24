@@ -496,7 +496,7 @@ export function TournamentDetailConsole({
           <CardHeader>
             <CardTitle>Tournament Details</CardTitle>
             <CardDescription>
-              {isTournamentAdmin ? "Update metadata, schedule, status, and publishing visibility." : "Read-only tournament metadata."}
+              {isSuperAdmin ? "Update metadata, schedule, status, and publishing visibility." : "Read-only tournament metadata. Only Global Super Admin can edit tournaments."}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -504,15 +504,15 @@ export function TournamentDetailConsole({
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Name</label>
-                  <input disabled={!isTournamentAdmin} value={details.name} onChange={(e) => setDetails({ ...details, name: e.target.value })} className={INPUT_CLASS} />
+                  <input disabled={!isSuperAdmin} value={details.name} onChange={(e) => setDetails({ ...details, name: e.target.value })} className={INPUT_CLASS} />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Short name</label>
-                  <input disabled={!isTournamentAdmin} value={details.shortName} onChange={(e) => setDetails({ ...details, shortName: e.target.value })} className={INPUT_CLASS} />
+                  <input disabled={!isSuperAdmin} value={details.shortName} onChange={(e) => setDetails({ ...details, shortName: e.target.value })} className={INPUT_CLASS} />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Season</label>
-                  <select disabled={!isTournamentAdmin} value={details.seasonId} onChange={(e) => setDetails({ ...details, seasonId: e.target.value })} className={INPUT_CLASS}>
+                  <select disabled={!isSuperAdmin} value={details.seasonId} onChange={(e) => setDetails({ ...details, seasonId: e.target.value })} className={INPUT_CLASS}>
                     <option value="">No linked season</option>
                     {seasons.map((s) => (
                       <option key={s.id} value={s.id}>{s.name}</option>
@@ -521,7 +521,7 @@ export function TournamentDetailConsole({
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Status</label>
-                  <select disabled={!isTournamentAdmin} value={details.status} onChange={(e) => setDetails({ ...details, status: e.target.value as TournamentStatus })} className={INPUT_CLASS}>
+                  <select disabled={!isSuperAdmin} value={details.status} onChange={(e) => setDetails({ ...details, status: e.target.value as TournamentStatus })} className={INPUT_CLASS}>
                     <option value="draft">Draft</option>
                     <option value="registration_open">Registration Open</option>
                     <option value="registration_closed">Registration Closed</option>
@@ -536,11 +536,11 @@ export function TournamentDetailConsole({
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">City</label>
-                  <input disabled={!isTournamentAdmin} value={details.city} onChange={(e) => setDetails({ ...details, city: e.target.value })} className={INPUT_CLASS} />
+                  <input disabled={!isSuperAdmin} value={details.city} onChange={(e) => setDetails({ ...details, city: e.target.value })} className={INPUT_CLASS} />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Venues</label>
-                  <input disabled={!isTournamentAdmin} value={details.venueSummary} onChange={(e) => setDetails({ ...details, venueSummary: e.target.value })} className={INPUT_CLASS} />
+                  <input disabled={!isSuperAdmin} value={details.venueSummary} onChange={(e) => setDetails({ ...details, venueSummary: e.target.value })} className={INPUT_CLASS} />
                 </div>
               </div>
 
@@ -548,7 +548,7 @@ export function TournamentDetailConsole({
                 <input
                   id="edit-pub"
                   type="checkbox"
-                  disabled={!isTournamentAdmin}
+                  disabled={!isSuperAdmin}
                   checked={details.isPublished}
                   onChange={(e) => setDetails({ ...details, isPublished: e.target.checked })}
                   className="h-4 w-4 rounded border-slate-300 text-emerald-600"
@@ -558,14 +558,12 @@ export function TournamentDetailConsole({
                 </label>
               </div>
 
-              {isTournamentAdmin ? (
+              {isSuperAdmin ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
-                  {isSuperAdmin ? (
-                    <Button type="button" variant="danger" size="sm" disabled={busy === "delete"} onClick={handleDelete}>
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Delete Tournament
-                    </Button>
-                  ) : <span />}
+                  <Button type="button" variant="danger" size="sm" disabled={busy === "delete"} onClick={handleDelete}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete Tournament
+                  </Button>
                   <Button type="submit" size="sm" disabled={busy === "details"}>
                     {busy === "details" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
                     Save Details
@@ -583,7 +581,9 @@ export function TournamentDetailConsole({
           <CardHeader>
             <CardTitle>Tournament-Specific Configuration</CardTitle>
             <CardDescription>
-              INR amounts entered here are converted to exact integer paise before storing in PostgreSQL.
+              {isSuperAdmin
+                ? "INR amounts entered here are converted to exact integer paise before storing in PostgreSQL."
+                : "Read-only tournament settings. Only Global Super Admin can modify settings."}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -591,46 +591,46 @@ export function TournamentDetailConsole({
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Default Purse (INR ₹)</label>
-                  <input disabled={!isTournamentAdmin} value={cfg.initialPurseINR} onChange={(e) => setCfg({ ...cfg, initialPurseINR: e.target.value })} className={INPUT_CLASS} />
+                  <input disabled={!isSuperAdmin} value={cfg.initialPurseINR} onChange={(e) => setCfg({ ...cfg, initialPurseINR: e.target.value })} className={INPUT_CLASS} />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Default Base Price (INR ₹)</label>
-                  <input disabled={!isTournamentAdmin} value={cfg.basePriceINR} onChange={(e) => setCfg({ ...cfg, basePriceINR: e.target.value })} className={INPUT_CLASS} />
+                  <input disabled={!isSuperAdmin} value={cfg.basePriceINR} onChange={(e) => setCfg({ ...cfg, basePriceINR: e.target.value })} className={INPUT_CLASS} />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Fixed Bid Increment (INR ₹)</label>
-                  <input disabled={!isTournamentAdmin} value={cfg.incrementINR} onChange={(e) => setCfg({ ...cfg, incrementINR: e.target.value })} className={INPUT_CLASS} />
+                  <input disabled={!isSuperAdmin} value={cfg.incrementINR} onChange={(e) => setCfg({ ...cfg, incrementINR: e.target.value })} className={INPUT_CLASS} />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Min Squad Size</label>
-                  <input type="number" disabled={!isTournamentAdmin} value={cfg.minSquadSize} onChange={(e) => setCfg({ ...cfg, minSquadSize: Number(e.target.value) })} className={INPUT_CLASS} />
+                  <input type="number" disabled={!isSuperAdmin} value={cfg.minSquadSize} onChange={(e) => setCfg({ ...cfg, minSquadSize: Number(e.target.value) })} className={INPUT_CLASS} />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Max Squad Size</label>
-                  <input type="number" disabled={!isTournamentAdmin} value={cfg.maxSquadSize} onChange={(e) => setCfg({ ...cfg, maxSquadSize: Number(e.target.value) })} className={INPUT_CLASS} />
+                  <input type="number" disabled={!isSuperAdmin} value={cfg.maxSquadSize} onChange={(e) => setCfg({ ...cfg, maxSquadSize: Number(e.target.value) })} className={INPUT_CLASS} />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Balls / Over</label>
-                  <input type="number" min={4} max={8} disabled={!isTournamentAdmin} value={cfg.ballsPerOver} onChange={(e) => setCfg({ ...cfg, ballsPerOver: Number(e.target.value) })} className={INPUT_CLASS} />
+                  <input type="number" min={4} max={8} disabled={!isSuperAdmin} value={cfg.ballsPerOver} onChange={(e) => setCfg({ ...cfg, ballsPerOver: Number(e.target.value) })} className={INPUT_CLASS} />
                 </div>
               </div>
 
               <div className="flex flex-wrap gap-5 pt-2 text-xs text-slate-700">
                 <label className="inline-flex items-center gap-2">
-                  <input type="checkbox" disabled={!isTournamentAdmin} checked={cfg.allowSelfRegistration} onChange={(e) => setCfg({ ...cfg, allowSelfRegistration: e.target.checked })} />
+                  <input type="checkbox" disabled={!isSuperAdmin} checked={cfg.allowSelfRegistration} onChange={(e) => setCfg({ ...cfg, allowSelfRegistration: e.target.checked })} />
                   Allow player self-registration
                 </label>
                 <label className="inline-flex items-center gap-2">
-                  <input type="checkbox" disabled={!isTournamentAdmin} checked={cfg.requireRegistrationApproval} onChange={(e) => setCfg({ ...cfg, requireRegistrationApproval: e.target.checked })} />
+                  <input type="checkbox" disabled={!isSuperAdmin} checked={cfg.requireRegistrationApproval} onChange={(e) => setCfg({ ...cfg, requireRegistrationApproval: e.target.checked })} />
                   Require admin approval
                 </label>
                 <label className="inline-flex items-center gap-2">
-                  <input type="checkbox" disabled={!isTournamentAdmin} checked={cfg.superOverEnabled} onChange={(e) => setCfg({ ...cfg, superOverEnabled: e.target.checked })} />
+                  <input type="checkbox" disabled={!isSuperAdmin} checked={cfg.superOverEnabled} onChange={(e) => setCfg({ ...cfg, superOverEnabled: e.target.checked })} />
                   Enable super overs
                 </label>
               </div>
 
-              {isTournamentAdmin ? (
+              {isSuperAdmin ? (
                 <div className="flex justify-end border-t border-slate-100 pt-4">
                   <Button type="submit" size="sm" disabled={busy === "settings"}>
                     {busy === "settings" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}

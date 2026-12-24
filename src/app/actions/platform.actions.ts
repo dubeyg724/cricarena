@@ -9,6 +9,7 @@ import {
   correctDeliverySchema,
 } from "@/domain/schemas";
 import { createTournament } from "@/domain/repositories/tournaments.repository";
+import { assertSuperAdminAction } from "@/lib/auth/session";
 import { reviewRegistration } from "@/domain/repositories/players.repository";
 import { placeAuctionBid } from "@/domain/repositories/auctions.repository";
 import { recordDelivery, correctDelivery } from "@/domain/repositories/matches.repository";
@@ -21,6 +22,7 @@ export async function createTournamentAction(input: unknown): Promise<ActionResu
     return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid tournament input." };
   }
   try {
+    await assertSuperAdminAction();
     const tournament = await createTournament(parsed.data);
     revalidatePath("/tournaments");
     revalidatePath("/");

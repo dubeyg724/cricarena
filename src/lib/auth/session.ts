@@ -113,7 +113,15 @@ export async function requireAuthenticatedUser(nextPath = "/"): Promise<CurrentU
 export async function requireSuperAdminContext(): Promise<CurrentUserContext> {
   const ctx = await requireAuthenticatedUser("/admin");
   if (!ctx.isSuperAdmin) {
-    redirect("/?error=unauthorized");
+    redirect("/dashboard?error=unauthorized");
+  }
+  return ctx;
+}
+
+export async function assertSuperAdminAction(): Promise<CurrentUserContext> {
+  const ctx = await getCurrentUserContext();
+  if (!ctx || ctx.status !== "active" || !ctx.isSuperAdmin) {
+    throw new Error("Unauthorized: Global Super Admin access required.");
   }
   return ctx;
 }

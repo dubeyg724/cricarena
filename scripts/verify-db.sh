@@ -84,11 +84,11 @@ DECLARE
   v_wkts INT;
   v_del_id UUID;
 BEGIN
-  -- Assert all 35 tables exist
+  -- Assert all 38 tables exist
   SELECT COUNT(*) INTO v_table_count
   FROM information_schema.tables
   WHERE table_schema = 'public' AND table_type = 'BASE TABLE';
-  ASSERT v_table_count = 36, format('Expected 36 public tables, got %s', v_table_count);
+  ASSERT v_table_count = 38, format('Expected 38 public tables, got %s', v_table_count);
 
   -- Assert RLS enabled on EVERY table
   SELECT COUNT(*) INTO v_rls_missing
@@ -914,8 +914,8 @@ BEGIN
 
   -- 8. Super Admin approves phone-only player & rejects the other
   PERFORM set_config('request.jwt.claim.sub', v_super::text, TRUE);
-  PERFORM public.update_user_account_status(v_p_phone_only, 'active', 'Approved by Super Admin');
-  PERFORM public.update_user_account_status(v_p_with_email, 'deactivated', 'Rejected by Super Admin');
+  PERFORM public.approve_account_request((SELECT id FROM public.account_requests WHERE user_id = v_p_phone_only));
+  PERFORM public.reject_account_request((SELECT id FROM public.account_requests WHERE user_id = v_p_with_email), 'Invalid details');
 
   ASSERT (SELECT status FROM public.users WHERE id = v_p_phone_only) = 'active', 'Approved user must be active';
   ASSERT (SELECT is_active FROM public.players WHERE user_id = v_p_phone_only) = TRUE, 'Approved player must be active';
@@ -933,6 +933,160 @@ BEGIN
   RESET ROLE;
 
   RAISE NOTICE 'ALL PLAYER SIGNUP & SUPER ADMIN APPROVAL TESTS PASSED!';
+END $$;
+SQL
+
+echo "11) Running Account Requests, Notifications, Deletion & Strict Super Admin RLS Tests..."
+$PSQL <<'SQL'
+DO $$
+DECLARE
+  v_super UUID := '10000000-0000-4000-8000-000000000001';
+  v_tadmin UUID := '10000000-0000-4000-8000-000000000002';
+  v_cap UUID := '10000000-0000-4000-8000-000000000003';
+  v_scorer UUID := '10000000-0000-4000-8000-000000000005';
+  v_p_req_user UUID := '10000000-0000-4000-8000-000000000201';
+  v_p_reused UUID := '10000000-0000-4000-8000-000000000202';
+  v_p_hist UUID := '10000000-0000-4000-8000-000000000006'; -- Kabir (has history)
+  v_t_mpl UUID := '30000000-0000-4000-8000-000000000001';
+  v_req_id UUID;
+  v_cnt INT;
+  v_action TEXT;
+BEGIN
+  -- A. Public request MUST be player role only
+  INSERT INTO auth.users (id, email, raw_user_meta_data, email_confirmed_at)
+  VALUES (
+    v_p_req_user,
+    'security.test@cricarena.in',
+    '{"full_name":"Security Player","signup_type":"player","contact_phone":"9777666555","contact_email":"security.test@cricarena.in"}'::jsonb,
+    now()
+  );
+
+  SELECT id INTO v_req_id FROM public.account_requests WHERE user_id = v_p_req_user AND status = 'pending';
+  ASSERT v_req_id IS NOT NULL, 'Account request row missing on player signup';
+
+  -- Cannot insert non-player requested_role
+  BEGIN
+    INSERT INTO public.account_requests (user_id, requested_role, status)
+    VALUES (v_p_reused, 'super_admin', 'pending');
+    RAISE EXCEPTION 'Should block non-player requested_role';
+  EXCEPTION WHEN OTHERS THEN NULL; END;
+
+  -- B. Super Admin received notification for new account request
+  SELECT COUNT(*) INTO v_cnt FROM public.notifications
+  WHERE recipient_user_id = v_super AND type = 'account_request_received' AND entity_id = v_req_id;
+  ASSERT v_cnt = 1, format('Expected 1 Super Admin notification, got %s', v_cnt);
+
+  -- C. Captain, Scorer, and Tournament Admin CANNOT approve or reject account requests
+  PERFORM set_config('request.jwt.claim.sub', v_cap::text, TRUE);
+  BEGIN
+    PERFORM public.approve_account_request(v_req_id);
+    RAISE EXCEPTION 'Captain should NOT approve account requests';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+  PERFORM set_config('request.jwt.claim.sub', v_scorer::text, TRUE);
+  BEGIN
+    PERFORM public.reject_account_request(v_req_id, 'No permission');
+    RAISE EXCEPTION 'Scorer should NOT reject account requests';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+  PERFORM set_config('request.jwt.claim.sub', v_tadmin::text, TRUE);
+  BEGIN
+    PERFORM public.approve_account_request(v_req_id);
+    RAISE EXCEPTION 'Tournament Admin should NOT approve account requests';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+  -- D. Duplicate approval/rejection blocked
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, TRUE);
+  PERFORM public.approve_account_request(v_req_id);
+  BEGIN
+    PERFORM public.approve_account_request(v_req_id);
+    RAISE EXCEPTION 'Should block duplicate approval';
+  EXCEPTION WHEN OTHERS THEN NULL; END;
+
+  -- Applicant received approval notification
+  SELECT COUNT(*) INTO v_cnt FROM public.notifications
+  WHERE recipient_user_id = v_p_req_user AND type = 'account_request_approved' AND entity_id = v_req_id;
+  ASSERT v_cnt = 1, 'Approved player must receive approval notification';
+
+  -- E. Reject requires non-empty reason
+  BEGIN
+    PERFORM public.reject_account_request(v_req_id, '   ');
+    RAISE EXCEPTION 'Reject should require reason';
+  EXCEPTION WHEN OTHERS THEN NULL; END;
+
+  -- F. Last Super Admin CANNOT be deleted
+  BEGIN
+    PERFORM public.prepare_user_for_permanent_delete(v_super, v_super);
+    RAISE EXCEPTION 'Last Super Admin must NOT be deleted';
+  EXCEPTION WHEN OTHERS THEN NULL; END;
+
+  -- G. Non-history user deletion releases phone & email cleanly for reuse
+  SELECT (public.prepare_user_for_permanent_delete(v_p_req_user, v_super) ->> 'player_action') INTO v_action;
+  ASSERT v_action = 'deleted', format('Expected unreferenced player deleted, got %s', v_action);
+  DELETE FROM auth.users WHERE id = v_p_req_user;
+
+  ASSERT NOT EXISTS (SELECT 1 FROM public.users WHERE id = v_p_req_user), 'users row should cascade delete';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.user_profiles WHERE user_id = v_p_req_user), 'user_profiles row should cascade delete';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.account_requests WHERE user_id = v_p_req_user), 'account_requests row should cascade delete';
+
+  -- Reuse deleted mobile number & email
+  INSERT INTO auth.users (id, email, raw_user_meta_data, email_confirmed_at)
+  VALUES (
+    v_p_reused,
+    'security.test@cricarena.in',
+    '{"full_name":"Reused Player","signup_type":"player","contact_phone":"9777666555","contact_email":"security.test@cricarena.in"}'::jsonb,
+    now()
+  );
+  ASSERT EXISTS (SELECT 1 FROM public.account_requests WHERE user_id = v_p_reused AND status = 'pending'), 'Reused phone/email should register cleanly';
+
+  -- H. Historical player deletion anonymizes PII while keeping scorecard integrity
+  SELECT (public.prepare_user_for_permanent_delete(v_p_hist, v_super) ->> 'player_action') INTO v_action;
+  ASSERT v_action = 'anonymized', format('Expected historical player anonymized, got %s', v_action);
+  ASSERT EXISTS (
+    SELECT 1 FROM public.players
+    WHERE full_name = 'Deleted Player' AND primary_phone IS NULL AND primary_email IS NULL AND is_active = FALSE
+  ), 'Historical player PII must be cleared';
+
+  -- I. Audit log for deletion contains NO deleted PII
+  SELECT COUNT(*) INTO v_cnt FROM public.audit_logs
+  WHERE action = 'user.permanently_deleted' AND entity_id IS NULL;
+  ASSERT v_cnt >= 2, 'Expected non-PII deletion audit log records';
+
+  -- J. Strict Super Admin RLS on tournaments & matches (Tournament Admin blocked!)
+  SET LOCAL ROLE authenticated;
+  PERFORM set_config('request.jwt.claim.sub', v_tadmin::text, TRUE);
+
+  -- Cannot UPDATE tournament
+  UPDATE public.tournaments SET name = 'Hacked' WHERE id = v_t_mpl;
+  ASSERT (SELECT name FROM public.tournaments WHERE id = v_t_mpl) <> 'Hacked', 'Tournament Admin must NOT update tournaments';
+
+  -- Cannot INSERT tournament
+  BEGIN
+    INSERT INTO public.tournaments (name, short_name, slug, season_label, format, overs_per_innings)
+    VALUES ('Bad T', 'BT', 'bad-t', '2026', 't20', 20);
+    RAISE EXCEPTION 'Tournament Admin must NOT insert tournaments';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+  -- Cannot INSERT match
+  BEGIN
+    INSERT INTO public.matches (tournament_id, match_number, stage, home_team_id, away_team_id, overs_per_innings)
+    VALUES (v_t_mpl, 99, 'league', '50000000-0000-4000-8000-000000000001', '50000000-0000-4000-8000-000000000002', 20);
+    RAISE EXCEPTION 'Tournament Admin must NOT insert matches';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+  -- Cannot call prepare_user_for_permanent_delete
+  BEGIN
+    PERFORM public.prepare_user_for_permanent_delete(v_p_reused, v_tadmin);
+    RAISE EXCEPTION 'Authenticated non-service_role must NOT execute prepare_user_for_permanent_delete';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+  -- Cannot read another user's notifications
+  SELECT COUNT(*) INTO v_cnt FROM public.notifications WHERE recipient_user_id = v_super;
+  ASSERT v_cnt = 0, 'Non-admin must NOT read Super Admin notifications';
+
+  RESET ROLE;
+
+  RAISE NOTICE 'ALL ACCOUNT REQUESTS, NOTIFICATIONS, DELETION & STRICT SUPER ADMIN SECURITY TESTS PASSED!';
 END $$;
 SQL
 

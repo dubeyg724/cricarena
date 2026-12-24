@@ -29,6 +29,7 @@ export const signUpSchema = z.object({
     .string()
     .min(8, "Password must be at least 8 characters.")
     .max(128, "Password is too long."),
+  avatarUrl: z.url("Enter a valid image URL.").optional().or(z.literal("")),
 });
 
 export const forgotPasswordSchema = z.object({
@@ -75,4 +76,24 @@ export const updateUserStatusSchema = z.object({
   userId: uuidSchema,
   status: z.enum(["active", "suspended", "pending_approval", "deactivated"]),
   reason: z.string().trim().max(300).optional(),
+});
+
+export const approveAccountRequestSchema = z.object({
+  requestId: uuidSchema,
+});
+
+export const rejectAccountRequestSchema = z.object({
+  requestId: uuidSchema,
+  reason: z
+    .string()
+    .trim()
+    .min(3, "Provide a rejection reason (at least 3 characters).")
+    .max(400, "Rejection reason is too long."),
+});
+
+export const deleteUserSchema = z.object({
+  userId: uuidSchema,
+  confirmed: z.literal(true, {
+    message: "Please confirm permanent deletion before proceeding.",
+  }),
 });

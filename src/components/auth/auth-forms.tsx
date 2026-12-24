@@ -121,8 +121,9 @@ export function SignInForm({
 export function SignUpForm({ disabled }: { disabled?: boolean }) {
   const [fullName, setFullName] = React.useState("");
   const [phone, setPhone] = React.useState("");
-  const [password, setPassword] = React.useState("");
   const [email, setEmail] = React.useState("");
+  const [password, setPassword] = React.useState("");
+  const [avatarFile, setAvatarFile] = React.useState<File | null>(null);
   const [showPassword, setShowPassword] = React.useState(false);
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -133,7 +134,17 @@ export function SignUpForm({ disabled }: { disabled?: boolean }) {
     setError(null);
     setSubmittedMsg(null);
     setPending(true);
-    const res = await signUpAction({ fullName, phone, password, email });
+
+    const formData = new FormData();
+    formData.set("fullName", fullName);
+    formData.set("phone", phone);
+    formData.set("email", email);
+    formData.set("password", password);
+    if (avatarFile) {
+      formData.set("avatarFile", avatarFile);
+    }
+
+    const res = await signUpAction(formData);
     setPending(false);
 
     if (!res.success) {
@@ -142,21 +153,22 @@ export function SignUpForm({ disabled }: { disabled?: boolean }) {
     }
 
     setSubmittedMsg(
-      "Request sent to Super Admin for approval! Once approved, you can sign in with your mobile number and password."
+      "Your Player account request has been sent to the Super Admin for approval. You will be able to sign in once approved."
     );
     setFullName("");
     setPhone("");
-    setPassword("");
     setEmail("");
+    setPassword("");
+    setAvatarFile(null);
   };
 
   if (submittedMsg) {
     return (
       <div className="space-y-4">
-        <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+        <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
           <div className="space-y-1">
-            <p className="font-semibold">Signup request submitted</p>
+            <p className="font-semibold">Pending Super Admin Approval</p>
             <p>{submittedMsg}</p>
           </div>
         </div>
@@ -172,6 +184,11 @@ export function SignUpForm({ disabled }: { disabled?: boolean }) {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
+      <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] font-medium text-emerald-900">
+        Public registration creates a <strong>Player</strong> account request subject to Super
+        Admin approval.
+      </div>
+
       {error ? (
         <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -213,6 +230,22 @@ export function SignUpForm({ disabled }: { disabled?: boolean }) {
       </div>
 
       <div className="space-y-1.5">
+        <label htmlFor="signup-email" className="text-xs font-semibold text-slate-700">
+          Email address <span className="font-normal text-slate-400">(optional)</span>
+        </label>
+        <input
+          id="signup-email"
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          disabled={disabled || pending}
+          placeholder="player@cricarena.in"
+          className={INPUT_CLASS}
+        />
+      </div>
+
+      <div className="space-y-1.5">
         <label htmlFor="signup-password" className="text-xs font-semibold text-slate-700">
           Password
         </label>
@@ -241,18 +274,16 @@ export function SignUpForm({ disabled }: { disabled?: boolean }) {
       </div>
 
       <div className="space-y-1.5">
-        <label htmlFor="signup-email" className="text-xs font-semibold text-slate-700">
-          Email address <span className="font-normal text-slate-400">(optional)</span>
+        <label htmlFor="signup-avatar" className="text-xs font-semibold text-slate-700">
+          Profile photograph <span className="font-normal text-slate-400">(optional, max 2 MB)</span>
         </label>
         <input
-          id="signup-email"
-          type="email"
-          autoComplete="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          id="signup-avatar"
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
           disabled={disabled || pending}
-          placeholder="player@cricarena.in"
-          className={INPUT_CLASS}
+          onChange={(e) => setAvatarFile(e.target.files?.[0] ?? null)}
+          className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-700 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-slate-800 hover:file:bg-slate-200 disabled:opacity-60"
         />
       </div>
 

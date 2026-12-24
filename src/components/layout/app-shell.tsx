@@ -13,6 +13,7 @@ import {
   Settings,
   Trophy,
   User,
+  UserCheck,
   UserPlus,
   Users,
   X,
@@ -21,6 +22,8 @@ import {
 import { cn } from "@/lib/utils";
 import { ROLE_DEFINITIONS } from "@/lib/auth/rbac";
 import { signOutAction } from "@/app/actions/auth.actions";
+import { NotificationBell } from "@/components/layout/notification-bell";
+import type { NotificationItem } from "@/domain/repositories/notifications.repository";
 import type { RoleCode } from "@/domain/types/database";
 
 type NavKey =
@@ -31,6 +34,7 @@ type NavKey =
   | "auction"
   | "matches"
   | "statistics"
+  | "account_requests"
   | "settings";
 
 interface NavItem {
@@ -38,6 +42,7 @@ interface NavItem {
   href: string;
   label: string;
   icon: LucideIcon;
+  badgeCount?: number;
 }
 
 export interface ShellUserSummary {
@@ -55,6 +60,9 @@ interface AppShellProps {
   children: React.ReactNode;
   isConnected: boolean;
   currentUser?: ShellUserSummary | null;
+  pendingRequestsCount?: number;
+  initialNotifications?: NotificationItem[];
+  initialUnreadCount?: number;
   pageTitle?: string;
   pageSubtitle?: string;
 }
@@ -64,6 +72,11 @@ const ROUTE_TITLES: Array<{ match: (path: string) => boolean; title: string; sub
     match: (p) => p === "/dashboard",
     title: "Dashboard",
     subtitle: "Platform summary and quick actions",
+  },
+  {
+    match: (p) => p.startsWith("/account-requests"),
+    title: "Account Requests",
+    subtitle: "Review pending, approved, and rejected player signups",
   },
   {
     match: (p) => p === "/tournaments",
@@ -128,7 +141,7 @@ const ROUTE_TITLES: Array<{ match: (path: string) => boolean; title: string; sub
   {
     match: (p) => p.startsWith("/admin"),
     title: "Settings",
-    subtitle: "Player approvals, users, roles, and audit logs",
+    subtitle: "User management, roles, and audit logs",
   },
   {
     match: (p) => p.startsWith("/profile"),
@@ -141,7 +154,6 @@ function getVisibleNavKeys(
   isConnected: boolean,
   currentUser: ShellUserSummary | null | undefined
 ): Set<NavKey> {
-  // Setup / disconnected preview mode shows full flat navigation
   if (!isConnected) {
     return new Set<NavKey>([
       "dashboard",
@@ -151,16 +163,15 @@ function getVisibleNavKeys(
       "auction",
       "matches",
       "statistics",
+      "account_requests",
       "settings",
     ]);
   }
 
-  // Unauthenticated public viewer
   if (!currentUser) {
     return new Set<NavKey>(["tournaments", "players", "teams", "matches", "statistics"]);
   }
 
-  // Global Super Admin sees everything
   if (currentUser.isSuperAdmin) {
     return new Set<NavKey>([
       "dashboard",
@@ -170,6 +181,7 @@ function getVisibleNavKeys(
       "auction",
       "matches",
       "statistics",
+      "account_requests",
       "settings",
     ]);
   }
@@ -215,7 +227,6 @@ function getVisibleNavKeys(
     keys.add("statistics");
   }
 
-  // Fallback for public_viewer or users without specialized roles
   if (keys.size === 1) {
     keys.add("tournaments");
     keys.add("players");
@@ -231,6 +242,9 @@ export function AppShell({
   children,
   isConnected,
   currentUser,
+  pendingRequestsCount = 0,
+  initialNotifications = [],
+  initialUnreadCount = 0,
   pageTitle,
   pageSubtitle,
 }: AppShellProps) {
@@ -260,6 +274,13 @@ export function AppShell({
     { key: "auction", href: "/auctions", label: "Auction", icon: Gavel },
     { key: "matches", href: "/matches", label: "Matches", icon: CalendarDays },
     { key: "statistics", href: "/stats", label: "Statistics", icon: BarChart3 },
+    {
+      key: "account_requests",
+      href: "/account-requests",
+      label: "Account Requests",
+      icon: UserCheck,
+      badgeCount: pendingRequestsCount,
+    },
     { key: "settings", href: settingsHref, label: "Settings", icon: Settings },
   ];
   const navItems = allNavItems.filter((item) => visibleKeys.has(item.key));
@@ -305,19 +326,26 @@ export function AppShell({
                   href={item.href}
                   onClick={() => setMobileOpen(false)}
                   className={cn(
-                    "flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                    "flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                     isActive
                       ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-500/30"
                       : "text-slate-300 hover:bg-white/5 hover:text-white"
                   )}
                 >
-                  <Icon
-                    className={cn(
-                      "h-4 w-4 shrink-0",
-                      isActive ? "text-emerald-400" : "text-slate-400"
-                    )}
-                  />
-                  <span>{item.label}</span>
+                  <span className="flex items-center gap-2.5 truncate">
+                    <Icon
+                      className={cn(
+                        "h-4 w-4 shrink-0",
+                        isActive ? "text-emerald-400" : "text-slate-400"
+                      )}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.badgeCount && item.badgeCount > 0 ? (
+                    <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-amber-400 px-1.5 text-[10px] font-bold text-[#0a1628]">
+                      {item.badgeCount > 99 ? "99+" : item.badgeCount}
+                    </span>
+                  ) : null}
                 </Link>
               </li>
             );
@@ -409,18 +437,26 @@ export function AppShell({
 
           <div className="flex items-center gap-2.5">
             {currentUser ? (
-              <Link
-                href="/profile"
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200 transition-colors hover:bg-emerald-100"
-              >
-                <User className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">
-                  {currentUser.displayName ?? currentUser.fullName}
-                </span>
-                {primaryRole ? (
-                  <span className="text-emerald-800/80">· {primaryRole}</span>
-                ) : null}
-              </Link>
+              <>
+                <NotificationBell
+                  userId={currentUser.id}
+                  isConnected={isConnected}
+                  initialNotifications={initialNotifications}
+                  initialUnreadCount={initialUnreadCount}
+                />
+                <Link
+                  href="/profile"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200 transition-colors hover:bg-emerald-100"
+                >
+                  <User className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">
+                    {currentUser.displayName ?? currentUser.fullName}
+                  </span>
+                  {primaryRole ? (
+                    <span className="text-emerald-800/80">· {primaryRole}</span>
+                  ) : null}
+                </Link>
+              </>
             ) : (
               <Link
                 href="/login"

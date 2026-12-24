@@ -5,15 +5,19 @@ import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { isSafeRedirectPath } from "@/lib/auth/rbac";
+import { assertSuperAdminAction } from "@/lib/auth/session";
 import {
   buildPhoneAuthEmail,
   normalizeOptionalEmail,
   normalizePhoneNumber,
 } from "@/lib/phone";
 import {
+  approveAccountRequestSchema,
   assignGlobalRoleSchema,
   assignTournamentRoleSchema,
+  deleteUserSchema,
   forgotPasswordSchema,
+  rejectAccountRequestSchema,
   revokeGlobalRoleSchema,
   revokeTournamentRoleSchema,
   signInSchema,
@@ -28,8 +32,15 @@ import {
   revokeTournamentRole,
   updateUserAccountStatus,
 } from "@/domain/repositories/users.repository";
+import {
+  approveAccountRequest,
+  rejectAccountRequest,
+} from "@/domain/repositories/account-requests.repository";
 import type { AccountStatus, ActionResult } from "@/domain/types/database";
 import { getErrorMessage } from "@/lib/utils";
+
+const ALLOWED_AVATAR_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2 MB
 
 function statusBlockedMessage(status: AccountStatus): string {
   if (status === "pending_approval") {
@@ -120,10 +131,52 @@ export async function signInAction(input: unknown): Promise<ActionResult<{ redir
   return { success: true, data: { redirectTo: isSafeRedirectPath(parsed.data.next) } };
 }
 
+/**
+ * Public registration — strictly assigns the restricted 'player' role server-side.
+ * Any role fields submitted by a client are ignored.
+ * Supports either FormData (with optional avatar file) or a plain JSON object.
+ */
 export async function signUpAction(
-  input: unknown
+  input: FormData | unknown
 ): Promise<ActionResult<{ status: "pending_approval" }>> {
-  const parsed = signUpSchema.safeParse(input);
+  let rawFields: Record<string, unknown>;
+  let avatarFile: File | null = null;
+
+  if (input instanceof FormData) {
+    rawFields = {
+      fullName: String(input.get("fullName") ?? ""),
+      phone: String(input.get("phone") ?? ""),
+      email: String(input.get("email") ?? ""),
+      password: String(input.get("password") ?? ""),
+      avatarUrl: String(input.get("avatarUrl") ?? ""),
+    };
+    const fileCandidate = input.get("avatarFile");
+    if (fileCandidate instanceof File && fileCandidate.size > 0) {
+      avatarFile = fileCandidate;
+    }
+  } else if (input && typeof input === "object") {
+    const obj = input as Record<string, unknown>;
+    rawFields = {
+      fullName: obj.fullName,
+      phone: obj.phone,
+      email: obj.email,
+      password: obj.password,
+      avatarUrl: obj.avatarUrl,
+    };
+  } else {
+    return { success: false, error: "Invalid sign-up details." };
+  }
+
+  if (avatarFile) {
+    if (!ALLOWED_AVATAR_TYPES.has(avatarFile.type)) {
+      return { success: false, error: "Profile photograph must be JPEG, PNG, or WebP." };
+    }
+    if (avatarFile.size > MAX_AVATAR_BYTES) {
+      return { success: false, error: "Profile photograph must be 2 MB or smaller." };
+    }
+  }
+
+  const parsed = signUpSchema.safeParse(rawFields);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid sign-up details." };
   }
@@ -141,7 +194,6 @@ export async function signUpAction(
     return { success: false, error: getErrorMessage(err) };
   }
 
-  // Enforce uniqueness for phone and optional email across both users and players
   const [userPhoneRes, playerPhoneRes, userEmailRes, playerEmailRes] = await Promise.all([
     adminSupabase.from("users").select("id").eq("phone", normalizedPhone).maybeSingle(),
     adminSupabase.from("players").select("id").eq("primary_phone", normalizedPhone).maybeSingle(),
@@ -161,8 +213,9 @@ export async function signUpAction(
   }
 
   const authEmail = normalizedEmail ?? buildPhoneAuthEmail(normalizedPhone);
+  const initialAvatarUrl = parsed.data.avatarUrl?.trim() || null;
 
-  const { error } = await adminSupabase.auth.admin.createUser({
+  const { data: created, error } = await adminSupabase.auth.admin.createUser({
     email: authEmail,
     password: parsed.data.password,
     email_confirm: true,
@@ -171,17 +224,53 @@ export async function signUpAction(
       signup_type: "player",
       contact_email: normalizedEmail,
       contact_phone: normalizedPhone,
+      avatar_url: initialAvatarUrl,
     },
   });
 
-  if (error) {
+  if (error || !created.user) {
     return {
       success: false,
-      error: friendlyContactUniqueError(error, error.message || "Unable to submit signup request."),
+      error: friendlyContactUniqueError(error, error?.message || "Unable to submit signup request."),
     };
   }
 
+  // Upload optional profile photo after user creation (non-fatal if storage bucket missing)
+  if (avatarFile) {
+    const ext =
+      avatarFile.type === "image/png"
+        ? "png"
+        : avatarFile.type === "image/webp"
+          ? "webp"
+          : "jpg";
+    const filePath = `${created.user.id}/avatar.${ext}`;
+    const bytes = new Uint8Array(await avatarFile.arrayBuffer());
+    const { error: uploadErr } = await adminSupabase.storage
+      .from("player-avatars")
+      .upload(filePath, bytes, {
+        contentType: avatarFile.type,
+        upsert: true,
+      });
+
+    if (!uploadErr) {
+      const { data: pub } = adminSupabase.storage.from("player-avatars").getPublicUrl(filePath);
+      if (pub?.publicUrl) {
+        await Promise.all([
+          adminSupabase
+            .from("user_profiles")
+            .update({ avatar_url: pub.publicUrl })
+            .eq("user_id", created.user.id),
+          adminSupabase
+            .from("player_profiles")
+            .update({ avatar_url: pub.publicUrl })
+            .eq("player_id", (await adminSupabase.from("players").select("id").eq("user_id", created.user.id).maybeSingle()).data?.id ?? ""),
+        ]);
+      }
+    }
+  }
+
   revalidatePath("/admin");
+  revalidatePath("/account-requests");
   return {
     success: true,
     data: { status: "pending_approval" },
@@ -272,6 +361,7 @@ export async function assignGlobalRoleAction(input: unknown): Promise<ActionResu
     return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid role assignment." };
   }
   try {
+    await assertSuperAdminAction();
     await assignGlobalRole(parsed.data.userId, parsed.data.roleCode);
     revalidatePath("/admin");
     return { success: true };
@@ -286,6 +376,7 @@ export async function revokeGlobalRoleAction(input: unknown): Promise<ActionResu
     return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid role revocation." };
   }
   try {
+    await assertSuperAdminAction();
     await revokeGlobalRole(parsed.data.userId, parsed.data.roleCode);
     revalidatePath("/admin");
     return { success: true };
@@ -303,6 +394,7 @@ export async function assignTournamentRoleAction(input: unknown): Promise<Action
     };
   }
   try {
+    await assertSuperAdminAction();
     await assignTournamentRole(parsed.data);
     revalidatePath("/admin");
     return { success: true };
@@ -317,6 +409,7 @@ export async function revokeTournamentRoleAction(input: unknown): Promise<Action
     return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid revocation request." };
   }
   try {
+    await assertSuperAdminAction();
     await revokeTournamentRole(parsed.data.tournamentRoleId);
     revalidatePath("/admin");
     return { success: true };
@@ -331,11 +424,134 @@ export async function updateUserStatusAction(input: unknown): Promise<ActionResu
     return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid account status." };
   }
   try {
+    await assertSuperAdminAction();
     await updateUserAccountStatus(parsed.data);
     revalidatePath("/admin");
+    revalidatePath("/account-requests");
     revalidatePath("/players");
+    revalidatePath("/dashboard");
     return { success: true };
   } catch (error) {
     return { success: false, error: getErrorMessage(error) };
   }
+}
+
+export async function approveAccountRequestAction(input: unknown): Promise<ActionResult> {
+  const parsed = approveAccountRequestSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid request." };
+  }
+  try {
+    await assertSuperAdminAction();
+    await approveAccountRequest(parsed.data.requestId);
+    revalidatePath("/account-requests");
+    revalidatePath("/admin");
+    revalidatePath("/players");
+    revalidatePath("/dashboard");
+    revalidatePath("/", "layout");
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: getErrorMessage(error) };
+  }
+}
+
+export async function rejectAccountRequestAction(input: unknown): Promise<ActionResult> {
+  const parsed = rejectAccountRequestSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? "Rejection reason is required." };
+  }
+  try {
+    await assertSuperAdminAction();
+    await rejectAccountRequest(parsed.data.requestId, parsed.data.reason);
+    revalidatePath("/account-requests");
+    revalidatePath("/admin");
+    revalidatePath("/dashboard");
+    revalidatePath("/", "layout");
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: getErrorMessage(error) };
+  }
+}
+
+export async function permanentlyDeleteUserAction(input: unknown): Promise<ActionResult> {
+  const parsed = deleteUserSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? "Confirmation required." };
+  }
+
+  let actor;
+  try {
+    actor = await assertSuperAdminAction();
+  } catch (error) {
+    return { success: false, error: getErrorMessage(error) };
+  }
+
+  if (parsed.data.userId === actor.id) {
+    return { success: false, error: "You cannot permanently delete your own Super Admin account." };
+  }
+
+  let adminSupabase;
+  try {
+    adminSupabase = createAdminSupabaseClient();
+  } catch (error) {
+    return { success: false, error: getErrorMessage(error) };
+  }
+
+  // Prepare DB records atomically: checks last Super Admin safeguard, releases phone/email,
+  // deletes or anonymizes linked player data, and logs a non-PII security event.
+  const { error: prepErr } = await adminSupabase.rpc("prepare_user_for_permanent_delete", {
+    p_target_user_id: parsed.data.userId,
+    p_actor_id: actor.id,
+  });
+
+  if (prepErr) {
+    return { success: false, error: prepErr.message };
+  }
+
+  // Delete Supabase Auth account + identities (cascades public.users, profiles, roles, requests, notifications)
+  const { error: deleteErr } = await adminSupabase.auth.admin.deleteUser(parsed.data.userId);
+  if (deleteErr) {
+    return { success: false, error: deleteErr.message };
+  }
+
+  revalidatePath("/admin");
+  revalidatePath("/account-requests");
+  revalidatePath("/players");
+  revalidatePath("/dashboard");
+  revalidatePath("/", "layout");
+  return { success: true };
+}
+
+export async function markNotificationReadAction(notificationId: string): Promise<ActionResult> {
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) return { success: false, error: "Supabase is not configured." };
+
+  const { data: userRes } = await supabase.auth.getUser();
+  if (!userRes.user) return { success: false, error: "Authentication required." };
+
+  const { error } = await supabase
+    .from("notifications")
+    .update({ is_read: true })
+    .eq("id", notificationId)
+    .eq("recipient_user_id", userRes.user.id);
+
+  if (error) return { success: false, error: error.message };
+  return { success: true };
+}
+
+export async function markAllNotificationsReadAction(): Promise<ActionResult> {
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) return { success: false, error: "Supabase is not configured." };
+
+  const { data: userRes } = await supabase.auth.getUser();
+  if (!userRes.user) return { success: false, error: "Authentication required." };
+
+  const { error } = await supabase
+    .from("notifications")
+    .update({ is_read: true })
+    .eq("recipient_user_id", userRes.user.id)
+    .eq("is_read", false);
+
+  if (error) return { success: false, error: error.message };
+  return { success: true };
 }

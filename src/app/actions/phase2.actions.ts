@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { assertSuperAdminAction } from "@/lib/auth/session";
 import {
   createPlayerSchema,
   createSeasonSchema,
@@ -66,6 +67,7 @@ export async function createTournamentActionV2(input: unknown): Promise<ActionRe
     return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid tournament details." };
   }
   try {
+    await assertSuperAdminAction();
     const t = await createTournament(parsed.data);
     revalidatePath("/tournaments");
     revalidatePath("/");
@@ -81,6 +83,7 @@ export async function updateTournamentAction(input: unknown): Promise<ActionResu
     return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid tournament update." };
   }
   try {
+    await assertSuperAdminAction();
     const { id, ...rest } = parsed.data;
     const t = await updateTournament(id, rest);
     revalidatePath(`/tournaments/${id}`);
@@ -94,6 +97,7 @@ export async function updateTournamentAction(input: unknown): Promise<ActionResu
 
 export async function deleteTournamentAction(id: string): Promise<ActionResult> {
   try {
+    await assertSuperAdminAction();
     await deleteTournament(id);
     revalidatePath("/tournaments");
     revalidatePath("/");
@@ -111,6 +115,7 @@ export async function updateTournamentSettingsAction(
     return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid settings." };
   }
   try {
+    await assertSuperAdminAction();
     const settings = await updateTournamentSettings(parsed.data);
     revalidatePath(`/tournaments/${parsed.data.tournamentId}`);
     return { success: true, data: settings };

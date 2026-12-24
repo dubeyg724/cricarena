@@ -1,18 +1,20 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  Eye,
   Loader2,
   Plus,
   Search,
   ShieldCheck,
   Trash2,
   Users,
-  XCircle,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,6 +29,7 @@ import {
 import {
   assignGlobalRoleAction,
   assignTournamentRoleAction,
+  permanentlyDeleteUserAction,
   revokeGlobalRoleAction,
   revokeTournamentRoleAction,
   updateUserStatusAction,
@@ -64,7 +67,12 @@ export function UserManagementConsole({
   const [tab, setTab] = React.useState<"users" | "audit">("users");
   const [search, setSearch] = React.useState("");
   const [roleFilter, setRoleFilter] = React.useState<string>("all");
+  const [statusFilter, setStatusFilter] = React.useState<string>("all");
   const [busyKey, setBusyKey] = React.useState<string | null>(null);
+  const [viewUser, setViewUser] = React.useState<ManagedUserRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<ManagedUserRow | null>(null);
+  const [deleteConfirmed, setDeleteConfirmed] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
   const [feedback, setFeedback] = React.useState<{ type: "ok" | "err"; message: string } | null>(
     null
   );
@@ -73,8 +81,13 @@ export function UserManagementConsole({
   const [draftTournament, setDraftTournament] = React.useState<Record<string, string>>({});
   const [draftRole, setDraftRole] = React.useState<Record<string, RoleCode>>({});
 
-  const pendingUsers = React.useMemo(
-    () => users.filter((u) => u.status === "pending_approval"),
+  const superAdminCount = React.useMemo(
+    () => users.filter((u) => u.globalRoles.includes("super_admin")).length,
+    [users]
+  );
+
+  const pendingCount = React.useMemo(
+    () => users.filter((u) => u.status === "pending_approval").length,
     [users]
   );
 
@@ -91,9 +104,33 @@ export function UserManagementConsole({
         roleFilter === "all" ||
         u.globalRoles.includes(roleFilter as RoleCode) ||
         u.tournamentRoles.some((tr) => tr.role === roleFilter);
-      return matchesQuery && matchesRole;
+      const matchesStatus = statusFilter === "all" || u.status === statusFilter;
+      return matchesQuery && matchesRole && matchesStatus;
     });
-  }, [users, search, roleFilter]);
+  }, [users, search, roleFilter, statusFilter]);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !deleteConfirmed) return;
+    setFeedback(null);
+    setDeleting(true);
+    const res = await permanentlyDeleteUserAction({
+      userId: deleteTarget.id,
+      confirmed: true,
+    });
+    setDeleting(false);
+    if (!res.success) {
+      setFeedback({ type: "err", message: res.error ?? "Failed to delete user." });
+      return;
+    }
+    setFeedback({
+      type: "ok",
+      message: "User account permanently deleted. Their mobile number and email have been released.",
+    });
+    setDeleteTarget(null);
+    setDeleteConfirmed(false);
+    setViewUser(null);
+    router.refresh();
+  };
 
   const runAction = async (
     key: string,
@@ -167,6 +204,17 @@ export function UserManagementConsole({
                 </option>
               ))}
             </select>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-800 focus:border-emerald-500 focus:outline-none"
+            >
+              <option value="all">All statuses</option>
+              <option value="active">Active</option>
+              <option value="pending_approval">Pending Approval</option>
+              <option value="suspended">Suspended</option>
+              <option value="deactivated">Deactivated</option>
+            </select>
           </div>
         ) : null}
       </div>
@@ -190,94 +238,28 @@ export function UserManagementConsole({
 
       {tab === "users" ? (
         <div className="space-y-4">
-          {pendingUsers.length > 0 ? (
-            <Card className="border-amber-200 bg-amber-50/40">
-              <CardHeader className="pb-3">
-                <CardTitle className="flex items-center gap-2 text-sm text-amber-950">
-                  <Clock className="h-4 w-4 text-amber-700" />
-                  Pending Player Approval Requests ({pendingUsers.length})
-                </CardTitle>
-                <CardDescription className="text-amber-900/80">
-                  Approve requests so players can sign in with their mobile number and password.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-2.5">
-                {pendingUsers.map((user) => {
-                  const approveKey = `approve-${user.id}`;
-                  const rejectKey = `reject-${user.id}`;
-                  const isBusy = busyKey === approveKey || busyKey === rejectKey;
-                  return (
-                    <div
-                      key={user.id}
-                      className="flex flex-col gap-3 rounded-lg border border-amber-200/80 bg-white p-3.5 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-slate-900">{user.fullName}</p>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                          {[user.phone, user.email].filter(Boolean).join(" · ") || "No contact info"} · Requested{" "}
-                          {formatDateTime(user.createdAt)}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Button
-                          size="sm"
-                          disabled={isBusy}
-                          onClick={() =>
-                            runAction(
-                              approveKey,
-                              () =>
-                                updateUserStatusAction({
-                                  userId: user.id,
-                                  status: "active",
-                                  reason: "Approved by Super Admin",
-                                }),
-                              `Approved ${user.fullName}. They can now sign in.`
-                            )
-                          }
-                        >
-                          {busyKey === approveKey ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                          )}
-                          Approve
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={isBusy}
-                          onClick={() =>
-                            runAction(
-                              rejectKey,
-                              () =>
-                                updateUserStatusAction({
-                                  userId: user.id,
-                                  status: "deactivated",
-                                  reason: "Rejected by Super Admin",
-                                }),
-                              `Rejected ${user.fullName}'s signup request.`
-                            )
-                          }
-                          className="border-rose-200 text-rose-700 hover:bg-rose-50"
-                        >
-                          {busyKey === rejectKey ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <XCircle className="h-3.5 w-3.5" />
-                          )}
-                          Reject
-                        </Button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </CardContent>
-            </Card>
+          {pendingCount > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 text-xs text-amber-950">
+              <span className="inline-flex items-center gap-2 font-medium">
+                <Clock className="h-4 w-4 text-amber-700" />
+                {pendingCount} pending player account request(s) awaiting review.
+              </span>
+              <Link
+                href="/account-requests"
+                className="font-semibold text-amber-900 underline hover:text-amber-700"
+              >
+                Open Account Requests →
+              </Link>
+            </div>
           ) : null}
 
           {filteredUsers.map((user) => {
             const selectedTourId = draftTournament[user.id] ?? tournaments[0]?.id ?? "";
             const selectedRole = draftRole[user.id] ?? "tournament_admin";
+            const isSelf = user.id === currentUserId;
+            const isLastSuperAdmin =
+              user.globalRoles.includes("super_admin") && superAdminCount <= 1;
+            const canDelete = !isSelf && !isLastSuperAdmin;
             return (
               <Card key={user.id}>
                 <CardContent className="space-y-4 p-5">
@@ -288,37 +270,68 @@ export function UserManagementConsole({
                         <Badge variant={STATUS_BADGE_VARIANT[user.status]}>
                           {STATUS_LABELS[user.status]}
                         </Badge>
-                        {user.id === currentUserId ? (
-                          <Badge variant="navy">You</Badge>
-                        ) : null}
+                        {isSelf ? <Badge variant="navy">You</Badge> : null}
                       </div>
                       <p className="mt-0.5 text-xs text-slate-500">
                         {[user.phone, user.email, user.city].filter(Boolean).join(" · ") || "No contact info"}
                       </p>
                     </div>
 
-                    <select
-                      aria-label={`Account status for ${user.fullName}`}
-                      value={user.status}
-                      disabled={busyKey === `status-${user.id}`}
-                      onChange={(e) =>
-                        runAction(
-                          `status-${user.id}`,
-                          () =>
-                            updateUserStatusAction({
-                              userId: user.id,
-                              status: e.target.value as AccountStatus,
-                            }),
-                          `Updated status for ${user.fullName}.`
-                        )
-                      }
-                      className="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-800"
-                    >
-                      <option value="active">Active</option>
-                      <option value="pending_approval">Pending Approval</option>
-                      <option value="suspended">Suspended</option>
-                      <option value="deactivated">Deactivated</option>
-                    </select>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label={`Account status for ${user.fullName}`}
+                        value={user.status}
+                        disabled={busyKey === `status-${user.id}`}
+                        onChange={(e) =>
+                          runAction(
+                            `status-${user.id}`,
+                            () =>
+                              updateUserStatusAction({
+                                userId: user.id,
+                                status: e.target.value as AccountStatus,
+                              }),
+                            `Updated status for ${user.fullName}.`
+                          )
+                        }
+                        className="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-800"
+                      >
+                        <option value="active">Active</option>
+                        <option value="pending_approval">Pending Approval</option>
+                        <option value="suspended">Suspended</option>
+                        <option value="deactivated">Deactivated</option>
+                      </select>
+
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setViewUser(user)}
+                        aria-label={`View details for ${user.fullName}`}
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        Details
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!canDelete}
+                        title={
+                          isSelf
+                            ? "You cannot delete your own account."
+                            : isLastSuperAdmin
+                              ? "Cannot delete the last Super Admin."
+                              : "Permanently delete user"
+                        }
+                        onClick={() => {
+                          setDeleteConfirmed(false);
+                          setDeleteTarget(user);
+                        }}
+                        className="border-rose-200 text-rose-700 hover:bg-rose-50 disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </Button>
+                    </div>
                   </div>
 
                   {/* Global Role Toggles */}
@@ -515,6 +528,125 @@ export function UserManagementConsole({
           </CardContent>
         </Card>
       )}
+
+      {/* User Details Modal */}
+      {viewUser ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">{viewUser.fullName}</h3>
+                <Badge variant={STATUS_BADGE_VARIANT[viewUser.status]}>
+                  {STATUS_LABELS[viewUser.status]}
+                </Badge>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewUser(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Close user details"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <dl className="mt-4 space-y-2.5 border-t border-slate-100 pt-4 text-xs">
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate-500">Mobile Number</dt>
+                <dd className="font-mono font-medium text-slate-900">{viewUser.phone ?? "—"}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate-500">Email</dt>
+                <dd className="font-medium text-slate-900">{viewUser.email ?? "Not provided"}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate-500">Location</dt>
+                <dd className="text-slate-900">
+                  {[viewUser.city, viewUser.state].filter(Boolean).join(", ") || "—"}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate-500">Created</dt>
+                <dd className="text-slate-900">{formatDateTime(viewUser.createdAt)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-slate-500">Global Roles</dt>
+                <dd className="text-right font-medium text-slate-900">
+                  {viewUser.globalRoles.length > 0
+                    ? viewUser.globalRoles.map((r) => ROLE_DEFINITIONS[r].shortLabel).join(", ")
+                    : "None"}
+                </dd>
+              </div>
+            </dl>
+            <div className="mt-5 flex justify-end">
+              <Button size="sm" variant="outline" onClick={() => setViewUser(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Permanent User Deletion Confirmation Dialog */}
+      {deleteTarget ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-md rounded-xl border border-rose-200 bg-white p-5 shadow-xl">
+            <h3 className="text-base font-bold text-rose-900">Permanently Delete User Account</h3>
+            <p className="mt-2 text-xs text-slate-700">
+              You are about to permanently delete <strong>{deleteTarget.fullName}</strong>
+              {deleteTarget.phone ? (
+                <>
+                  {" "}
+                  (<span className="font-mono">{deleteTarget.phone}</span>)
+                </>
+              ) : null}
+              .
+            </p>
+            <p className="mt-2 text-xs text-slate-600">
+              This removes their authentication account, profile, account request records, and
+              releases their mobile number and email for future registration. Historical match
+              scorecards, if any, are anonymized without keeping personal information. This action
+              cannot be undone.
+            </p>
+
+            <label className="mt-4 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50/70 p-3 text-xs text-rose-900">
+              <input
+                type="checkbox"
+                checked={deleteConfirmed}
+                onChange={(e) => setDeleteConfirmed(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-rose-300 text-rose-600"
+              />
+              <span>
+                I confirm permanent deletion of{" "}
+                <strong>{deleteTarget.fullName}</strong>
+                {deleteTarget.phone ? ` (${deleteTarget.phone})` : ""}.
+              </span>
+            </label>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={deleting}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteConfirmed(false);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={!deleteConfirmed || deleting}
+                onClick={handleConfirmDelete}
+              >
+                {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                Permanently Delete
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
