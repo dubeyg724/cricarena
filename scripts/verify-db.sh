@@ -1086,6 +1086,28 @@ BEGIN
 
   RESET ROLE;
 
+  -- K. Super Admin INSERT ... RETURNING on tournaments & matches succeeds as authenticated role
+  SET LOCAL ROLE authenticated;
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, TRUE);
+
+  WITH ins AS (
+    INSERT INTO public.tournaments (name, short_name, slug, season_label, format, overs_per_innings, status, is_published)
+    VALUES ('SA Draft Cup', 'SDC', 'sa-draft-cup', '2026', 't20', 20, 'draft', FALSE)
+    RETURNING id
+  )
+  SELECT COUNT(*) INTO v_cnt FROM ins;
+  ASSERT v_cnt = 1, 'Super Admin must be able to INSERT unpublished tournament with RETURNING';
+
+  WITH ins_m AS (
+    INSERT INTO public.matches (tournament_id, match_number, stage, home_team_id, away_team_id, overs_per_innings, is_published)
+    VALUES (v_t_mpl, 98, 'league', '50000000-0000-4000-8000-000000000001', '50000000-0000-4000-8000-000000000002', 20, FALSE)
+    RETURNING id
+  )
+  SELECT COUNT(*) INTO v_cnt FROM ins_m;
+  ASSERT v_cnt = 1, 'Super Admin must be able to INSERT unpublished match with RETURNING';
+
+  RESET ROLE;
+
   RAISE NOTICE 'ALL ACCOUNT REQUESTS, NOTIFICATIONS, DELETION & STRICT SUPER ADMIN SECURITY TESTS PASSED!';
 END $$;
 SQL
