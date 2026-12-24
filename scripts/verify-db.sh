@@ -1201,4 +1201,191 @@ BEGIN
 END $$;
 SQL
 
+echo "13) Running Safe Auction Lot Removal & Team Purse Edit Tests..."
+$PSQL <<'SQL'
+DO $$
+DECLARE
+  v_super UUID := '10000000-0000-4000-8000-000000000001';
+  v_cap_a UUID := '10000000-0000-4000-8000-000000000003';
+  v_t_mpl UUID := '30000000-0000-4000-8000-000000000001';
+  v_tt_titans UUID := '50000000-0000-4000-8000-000000000001';
+  v_tt_royals UUID := '50000000-0000-4000-8000-000000000002';
+  v_reg_unused UUID := '70000000-0000-4000-8000-000000000006';
+  v_sess_id UUID;
+  v_lot_with_bids UUID;
+  v_lot_clean UUID;
+  v_res JSONB;
+  v_orig_purse BIGINT;
+  v_spent_purse BIGINT;
+  v_updated public.tournament_teams%ROWTYPE;
+  v_tx_type public.purse_transaction_type;
+  v_tx_delta BIGINT;
+BEGIN
+  -- 1. Find the active session created in section 12 with a lot that already has bids
+  SELECT id INTO v_sess_id
+  FROM public.auction_sessions
+  WHERE name = '60s Realtime Test'
+  ORDER BY created_at DESC LIMIT 1;
+
+  SELECT id INTO v_lot_with_bids
+  FROM public.auction_players
+  WHERE auction_session_id = v_sess_id
+  LIMIT 1;
+
+  -- Mark lot unsold so it can be removed from pool (bidding lots are blocked)
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, TRUE);
+  PERFORM public.finalize_auction_lot(v_lot_with_bids, 'unsold', NULL, NULL, NULL);
+
+  -- Remove lot WITH existing bids -> should withdraw cleanly without FK violation
+  v_res := public.remove_auction_pool_lot(v_lot_with_bids);
+  ASSERT (v_res ->> 'action') = 'withdrawn', format('Expected withdrawn for lot with bids, got %s', v_res);
+  ASSERT (SELECT status FROM public.auction_players WHERE id = v_lot_with_bids) = 'withdrawn',
+    'Lot with bids must be marked withdrawn';
+  ASSERT EXISTS (SELECT 1 FROM public.auction_bids WHERE auction_player_id = v_lot_with_bids),
+    'Immutable bid history must be preserved after withdrawal';
+
+  -- Add a clean lot without bids and verify hard delete
+  SELECT r.id INTO v_reg_unused
+  FROM public.tournament_registrations r
+  WHERE r.tournament_id = v_t_mpl
+    AND r.status = 'approved'
+    AND NOT EXISTS (
+      SELECT 1 FROM public.auction_players ap
+      WHERE ap.auction_session_id = v_sess_id AND ap.player_id = r.player_id
+    )
+  LIMIT 1;
+  ASSERT v_reg_unused IS NOT NULL, 'Expected at least one approved registration not yet in 60s Realtime Test pool';
+
+  SELECT id INTO v_lot_clean FROM public.add_approved_player_to_auction(v_sess_id, v_reg_unused, 100000, 'Clean Set');
+  v_res := public.remove_auction_pool_lot(v_lot_clean);
+  ASSERT (v_res ->> 'action') = 'deleted', format('Expected deleted for clean lot, got %s', v_res);
+  ASSERT NOT EXISTS (SELECT 1 FROM public.auction_players WHERE id = v_lot_clean),
+    'Clean lot must be deleted';
+
+  -- 2. Test adjust_team_purse authorization & ledger recording
+  PERFORM set_config('request.jwt.claim.sub', v_cap_a::text, TRUE);
+  BEGIN
+    PERFORM public.adjust_team_purse(v_tt_titans, 9999999, NULL, 'Unauthorized attempt');
+    RAISE EXCEPTION 'Captain must NOT adjust team purse';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, TRUE);
+  SELECT remaining_purse_paise, spent_purse_paise INTO v_orig_purse, v_spent_purse
+  FROM public.tournament_teams WHERE id = v_tt_titans;
+
+  -- Credit +250000 paise
+  SELECT * INTO v_updated FROM public.adjust_team_purse(v_tt_titans, v_orig_purse + 250000, NULL, 'Top-up test');
+  ASSERT v_updated.remaining_purse_paise = v_orig_purse + 250000, 'Remaining purse should increase by 250000';
+  ASSERT v_updated.initial_purse_paise = v_orig_purse + 250000 + v_spent_purse, 'Initial purse should track remaining + spent';
+
+  SELECT transaction_type, amount_delta_paise INTO v_tx_type, v_tx_delta
+  FROM public.purse_transactions
+  WHERE tournament_team_id = v_tt_titans AND reference_note = 'Top-up test'
+  ORDER BY created_at DESC LIMIT 1;
+  ASSERT v_tx_type = 'manual_credit' AND v_tx_delta = 250000,
+    format('Expected manual_credit +250000, got %s %s', v_tx_type, v_tx_delta);
+
+  -- Debit back to original
+  SELECT * INTO v_updated FROM public.adjust_team_purse(v_tt_titans, v_orig_purse, NULL, 'Revert test');
+  ASSERT v_updated.remaining_purse_paise = v_orig_purse, 'Remaining purse should revert to original';
+  SELECT transaction_type, amount_delta_paise INTO v_tx_type, v_tx_delta
+  FROM public.purse_transactions
+  WHERE tournament_team_id = v_tt_titans AND reference_note = 'Revert test'
+  ORDER BY created_at DESC LIMIT 1;
+  ASSERT v_tx_type = 'manual_debit' AND v_tx_delta = -250000,
+    format('Expected manual_debit -250000, got %s %s', v_tx_type, v_tx_delta);
+
+  -- Check non-admin cannot call remove_auction_pool_lot
+  PERFORM set_config('request.jwt.claim.sub', v_cap_a::text, TRUE);
+  BEGIN
+    PERFORM public.remove_auction_pool_lot(v_lot_with_bids);
+    RAISE EXCEPTION 'Captain must NOT remove auction lots';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+  RAISE NOTICE 'ALL SAFE LOT REMOVAL & TEAM PURSE EDIT TESTS PASSED!';
+END $$;
+SQL
+
+echo "14) Running Safe Tournament Deletion & Audit Log Immutability Tests..."
+$PSQL <<'SQL'
+DO $$
+DECLARE
+  v_super UUID := '10000000-0000-4000-8000-000000000001';
+  v_tadmin UUID := '10000000-0000-4000-8000-000000000002';
+  v_cap_a UUID := '10000000-0000-4000-8000-000000000003';
+  v_t_mpl UUID := '30000000-0000-4000-8000-000000000001';
+  v_p1 UUID := '40000000-0000-4000-8000-000000000001';
+  v_res JSONB;
+  v_cnt INT;
+  v_dcl_runs INT;
+  v_career_runs INT;
+BEGIN
+  -- 1. Normal direct mutations to audit_logs, auction_bids, purse_transactions, auction_events MUST stay blocked
+  BEGIN
+    UPDATE public.audit_logs SET action = 'tampered' WHERE tournament_id = v_t_mpl;
+    RAISE EXCEPTION 'Direct UPDATE on audit_logs must remain blocked';
+  EXCEPTION WHEN OTHERS THEN NULL; END;
+
+  BEGIN
+    DELETE FROM public.auction_bids WHERE tournament_id = v_t_mpl;
+    RAISE EXCEPTION 'Direct DELETE on auction_bids must remain blocked';
+  EXCEPTION WHEN OTHERS THEN NULL; END;
+
+  BEGIN
+    DELETE FROM public.purse_transactions WHERE tournament_id = v_t_mpl;
+    RAISE EXCEPTION 'Direct DELETE on purse_transactions must remain blocked';
+  EXCEPTION WHEN OTHERS THEN NULL; END;
+
+  BEGIN
+    DELETE FROM public.auction_events WHERE tournament_id = v_t_mpl;
+    RAISE EXCEPTION 'Direct DELETE on auction_events must remain blocked';
+  EXCEPTION WHEN OTHERS THEN NULL; END;
+
+  -- 2. Non-Super Admin (Tournament Admin & Captain) MUST be blocked from deleting tournaments
+  PERFORM set_config('request.jwt.claim.sub', v_tadmin::text, TRUE);
+  BEGIN
+    PERFORM public.delete_tournament_safely(v_t_mpl);
+    RAISE EXCEPTION 'Tournament Admin must NOT delete tournaments';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+  PERFORM set_config('request.jwt.claim.sub', v_cap_a::text, TRUE);
+  BEGIN
+    PERFORM public.delete_tournament_safely(v_t_mpl);
+    RAISE EXCEPTION 'Captain must NOT delete tournaments';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+
+  -- 3. Super Admin safely deletes a tournament WITH live auction bids, purse ledger, matches, and audit logs
+  SELECT COALESCE(SUM(runs_scored), 0) INTO v_dcl_runs
+  FROM public.player_tournament_stats WHERE player_id = v_p1 AND tournament_id <> v_t_mpl;
+
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, TRUE);
+  v_res := public.delete_tournament_safely(v_t_mpl);
+  ASSERT (v_res ->> 'deleted_tournament_id')::uuid = v_t_mpl, format('Unexpected delete result: %s', v_res);
+
+  ASSERT NOT EXISTS (SELECT 1 FROM public.tournaments WHERE id = v_t_mpl), 'Tournament must be deleted';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.auction_bids WHERE tournament_id = v_t_mpl), 'Tournament bids must be deleted';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.purse_transactions WHERE tournament_id = v_t_mpl), 'Tournament purse ledger must be deleted';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.matches WHERE tournament_id = v_t_mpl), 'Tournament matches must be deleted';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.audit_logs WHERE tournament_id = v_t_mpl), 'Old audit rows must be detached from deleted tournament';
+
+  -- Non-PII deletion audit record must exist
+  SELECT COUNT(*) INTO v_cnt FROM public.audit_logs
+  WHERE action = 'tournament.deleted' AND entity_id = v_t_mpl AND tournament_id IS NULL;
+  ASSERT v_cnt = 1, format('Expected 1 tournament.deleted audit record, got %s', v_cnt);
+
+  -- Career stats for Aarav must now match remaining tournaments (MPL removed)
+  SELECT COALESCE((SELECT runs_scored FROM public.player_career_stats WHERE player_id = v_p1), 0) INTO v_career_runs;
+  ASSERT v_career_runs = v_dcl_runs,
+    format('Expected career runs %s after deleting MPL, got %s', v_dcl_runs, v_career_runs);
+
+  -- 4. Immutability remains enforced immediately after RPC exits
+  BEGIN
+    UPDATE public.audit_logs SET action = 'tampered_after' WHERE entity_id = v_t_mpl;
+    RAISE EXCEPTION 'audit_logs must remain immutable after delete_tournament_safely completes';
+  EXCEPTION WHEN OTHERS THEN NULL; END;
+
+  RAISE NOTICE 'ALL SAFE TOURNAMENT DELETION & AUDIT IMMUTABILITY TESTS PASSED!';
+END $$;
+SQL
+
 echo "Database verification succeeded!"

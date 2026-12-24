@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import {
   addPoolPlayerSchema,
   addSquadMemberSchema,
+  adjustTeamPurseSchema,
   assignLeadershipSchema,
   createTeamSchema,
   registerTeamForTournamentSchema,
@@ -13,6 +14,7 @@ import {
 } from "@/domain/schemas/phase3";
 import {
   addSquadMember,
+  adjustTeamPurse,
   assignTeamLeadership,
   createGlobalTeam,
   deleteGlobalTeam,
@@ -39,6 +41,9 @@ function friendlyPhase3Error(error: unknown): string {
   }
   if (msg.includes("auction_players_auction_session_id_player_id_key")) {
     return "This player is already in this auction session's pool.";
+  }
+  if (msg.includes("auction_bids_auction_player_id_fkey")) {
+    return "This lot has existing bid history and cannot be hard-deleted. Apply migration 00017 so it can be withdrawn safely while preserving bid history.";
   }
   return msg;
 }
@@ -83,6 +88,24 @@ export async function registerTeamForTournamentAction(input: unknown): Promise<A
   if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid team registration." };
   try {
     await registerTeamForTournament(parsed.data);
+    revalidatePath("/teams");
+    revalidatePath("/auctions");
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: friendlyPhase3Error(error) };
+  }
+}
+
+export async function adjustTeamPurseAction(input: unknown): Promise<ActionResult> {
+  const parsed = adjustTeamPurseSchema.safeParse(input);
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid purse adjustment." };
+  try {
+    await adjustTeamPurse({
+      tournamentTeamId: parsed.data.tournamentTeamId,
+      newRemainingPursePaise: parsed.data.newRemainingPursePaise,
+      newInitialPursePaise: parsed.data.newInitialPursePaise,
+      note: parsed.data.note || undefined,
+    });
     revalidatePath("/teams");
     revalidatePath("/auctions");
     return { success: true };

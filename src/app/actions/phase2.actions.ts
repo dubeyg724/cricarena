@@ -43,6 +43,9 @@ function friendlyDbError(error: unknown): string {
   if (msg.includes("players_primary_email_key")) {
     return "Duplicate record prevented: this email address is already registered for another player.";
   }
+  if (msg.includes("audit_logs is immutable")) {
+    return "Cannot delete tournament because database migration 00018_fix_tournament_delete.sql has not been applied yet. Run it in Supabase SQL Editor and retry.";
+  }
   if (msg.includes("tournament_registrations_tournament_id_player_id_key") || msg.includes("duplicate key value")) {
     return "Duplicate record prevented: this player is already registered for the selected tournament (or email/phone already exists in the central database).";
   }

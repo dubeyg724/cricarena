@@ -224,7 +224,9 @@ export async function deleteTournament(id: string): Promise<void> {
   const supabase = await createServerSupabaseClient();
   if (!supabase) throw new Error("Supabase is not configured.");
 
-  const { error } = await supabase.from("tournaments").delete().eq("id", id);
+  const { error } = await supabase.rpc("delete_tournament_safely", {
+    p_tournament_id: id,
+  });
   if (error) throw new Error(error.message);
 }
 

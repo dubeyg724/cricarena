@@ -378,3 +378,23 @@ export async function assignTeamLeadership(input: {
   if (error) throw new Error(error.message);
   return data;
 }
+
+export async function adjustTeamPurse(input: {
+  tournamentTeamId: string;
+  newRemainingPursePaise: number;
+  newInitialPursePaise?: number;
+  note?: string;
+}) {
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) throw new Error("Supabase is not configured.");
+
+  const { data, error } = await supabase.rpc("adjust_team_purse", {
+    p_tournament_team_id: input.tournamentTeamId,
+    p_new_remaining_purse_paise: input.newRemainingPursePaise,
+    p_new_initial_purse_paise: input.newInitialPursePaise ?? null,
+    p_note: input.note || null,
+  });
+
+  if (error) throw new Error(error.message);
+  return data;
+}

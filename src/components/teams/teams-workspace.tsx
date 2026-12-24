@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Crown,
   Loader2,
+  Pencil,
   Plus,
   Shield,
   Trash2,
@@ -27,6 +28,7 @@ import type { RegistrationRowWithDetails } from "@/domain/repositories/tournamen
 import type { Team, Tournament } from "@/domain/types/database";
 import {
   addSquadMemberAction,
+  adjustTeamPurseAction,
   assignLeadershipAction,
   createTeamAction,
   deleteTeamAction,
@@ -108,6 +110,9 @@ export function TeamsWorkspace({
   const [addMemberChoice, setAddMemberChoice] = React.useState<Record<string, string>>({});
   const [capDraft, setCapDraft] = React.useState<Record<string, string>>({});
   const [vcDraft, setVcDraft] = React.useState<Record<string, string>>({});
+  const [editingPurseTeamId, setEditingPurseTeamId] = React.useState<string | null>(null);
+  const [purseDraftINR, setPurseDraftINR] = React.useState("");
+  const [purseNoteDraft, setPurseNoteDraft] = React.useState("");
 
   const run = async (
     key: string,
@@ -379,6 +384,90 @@ export function TeamsWorkspace({
                             style={{ width: `${100 - usedPct}%` }}
                           />
                         </div>
+
+                        {isTournamentAdmin ? (
+                          editingPurseTeamId === tt.id ? (
+                            <form
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                let newRemainingPaise: number;
+                                try {
+                                  newRemainingPaise = parseINRToPaise(purseDraftINR);
+                                } catch (err) {
+                                  setFeedback({
+                                    type: "err",
+                                    msg: err instanceof Error ? err.message : "Invalid INR amount.",
+                                  });
+                                  return;
+                                }
+                                await run(
+                                  `purse-${tt.id}`,
+                                  () =>
+                                    adjustTeamPurseAction({
+                                      tournamentTeamId: tt.id,
+                                      newRemainingPursePaise: newRemainingPaise,
+                                      note: purseNoteDraft || "Admin purse adjustment",
+                                    }),
+                                  `Updated remaining purse for ${tt.teamName}.`
+                                );
+                                setEditingPurseTeamId(null);
+                                setPurseNoteDraft("");
+                              }}
+                              className="space-y-2 border-t border-slate-200 pt-2.5"
+                            >
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                <input
+                                  required
+                                  value={purseDraftINR}
+                                  onChange={(e) => setPurseDraftINR(e.target.value)}
+                                  placeholder="New remaining purse (₹)"
+                                  className="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+                                />
+                                <input
+                                  value={purseNoteDraft}
+                                  onChange={(e) => setPurseNoteDraft(e.target.value)}
+                                  placeholder="Reason (optional)"
+                                  className="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+                                />
+                              </div>
+                              <div className="flex justify-end gap-2">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => setEditingPurseTeamId(null)}
+                                >
+                                  Cancel
+                                </Button>
+                                <Button
+                                  type="submit"
+                                  size="sm"
+                                  disabled={busy === `purse-${tt.id}`}
+                                >
+                                  {busy === `purse-${tt.id}` ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : null}
+                                  Save Purse
+                                </Button>
+                              </div>
+                            </form>
+                          ) : (
+                            <div className="flex justify-end pt-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPurseTeamId(tt.id);
+                                  setPurseDraftINR(String(tt.remainingPursePaise / 100));
+                                  setPurseNoteDraft("");
+                                }}
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                Edit Purse
+                              </button>
+                            </div>
+                          )
+                        ) : null}
                       </div>
 
                       {/* Captain & Vice-Captain Assignment */}

@@ -26,6 +26,13 @@ export const registerTeamForTournamentSchema = z.object({
   path: ["maxSquadSize"],
 });
 
+export const adjustTeamPurseSchema = z.object({
+  tournamentTeamId: uuidSchema,
+  newRemainingPursePaise: paiseSchema,
+  newInitialPursePaise: paiseSchema.optional(),
+  note: z.string().trim().max(300).optional().or(z.literal("")),
+});
+
 export const addSquadMemberSchema = z.object({
   tournamentId: uuidSchema,
   tournamentTeamId: uuidSchema,

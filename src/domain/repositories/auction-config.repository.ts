@@ -308,11 +308,10 @@ export async function removePendingPoolLot(auctionPlayerId: string) {
   const supabase = await createServerSupabaseClient();
   if (!supabase) throw new Error("Supabase is not configured.");
 
-  const { error } = await supabase
-    .from("auction_players")
-    .delete()
-    .eq("id", auctionPlayerId)
-    .eq("status", "pending");
+  const { data, error } = await supabase.rpc("remove_auction_pool_lot", {
+    p_auction_player_id: auctionPlayerId,
+  });
 
   if (error) throw new Error(error.message);
+  return data;
 }
