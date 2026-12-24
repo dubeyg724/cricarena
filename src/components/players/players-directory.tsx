@@ -11,8 +11,10 @@ import {
   Loader2,
   Plus,
   Search,
+  Upload,
   UserPlus,
 } from "lucide-react";
+import { BulkAddPlayersModal } from "@/components/players/bulk-add-players-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -33,6 +35,7 @@ interface PlayersDirectoryProps {
   initialSearch: string;
   initialSpec: string;
   canCreatePlayer: boolean;
+  isSuperAdmin?: boolean;
 }
 
 export function PlayersDirectory({
@@ -43,11 +46,13 @@ export function PlayersDirectory({
   initialSearch,
   initialSpec,
   canCreatePlayer,
+  isSuperAdmin = false,
 }: PlayersDirectoryProps) {
   const router = useRouter();
   const [search, setSearch] = React.useState(initialSearch);
   const [specFilter, setSpecFilter] = React.useState<string>(initialSpec);
   const [showCreate, setShowCreate] = React.useState(false);
+  const [showBulkAdd, setShowBulkAdd] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [feedback, setFeedback] = React.useState<{ type: "ok" | "err"; msg: string } | null>(null);
 
@@ -184,13 +189,19 @@ export function PlayersDirectory({
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             href="/register"
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-600 px-3.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
           >
             Self-Register for Tournament
           </Link>
+          {isSuperAdmin ? (
+            <Button size="sm" variant="outline" onClick={() => setShowBulkAdd(true)}>
+              <Upload className="h-3.5 w-3.5" />
+              Bulk Add Players
+            </Button>
+          ) : null}
           {canCreatePlayer ? (
             <Button size="sm" onClick={() => setShowCreate((v) => !v)}>
               <Plus className="h-3.5 w-3.5" />
@@ -410,6 +421,10 @@ export function PlayersDirectory({
           ) : null}
         </Card>
       )}
+
+      {isSuperAdmin ? (
+        <BulkAddPlayersModal open={showBulkAdd} onClose={() => setShowBulkAdd(false)} />
+      ) : null}
     </div>
   );
 }

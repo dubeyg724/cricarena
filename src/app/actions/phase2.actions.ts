@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { assertSuperAdminAction } from "@/lib/auth/session";
 import {
+  bulkCreatePlayersSchema,
   createPlayerSchema,
   createSeasonSchema,
   createTournamentSchema,
@@ -175,6 +176,72 @@ export async function createPlayerAction(input: unknown): Promise<ActionResult<P
   } catch (error) {
     return { success: false, error: friendlyDbError(error) };
   }
+}
+
+export interface BulkCreatePlayersResult {
+  createdCount: number;
+  skippedCount: number;
+  created: Array<{ fullName: string; playerCode: string }>;
+  errors: Array<{ row: number; fullName: string; reason: string }>;
+}
+
+export async function bulkCreatePlayersAction(
+  input: unknown
+): Promise<ActionResult<BulkCreatePlayersResult>> {
+  try {
+    await assertSuperAdminAction();
+  } catch (error) {
+    return { success: false, error: getErrorMessage(error) };
+  }
+
+  const parsed = bulkCreatePlayersSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid bulk player data.",
+    };
+  }
+
+  const created: Array<{ fullName: string; playerCode: string }> = [];
+  const errors: Array<{ row: number; fullName: string; reason: string }> = [];
+
+  for (let i = 0; i < parsed.data.rows.length; i += 1) {
+    const row = parsed.data.rows[i]!;
+    const rowNum = i + 1;
+    try {
+      const player = await createCentralPlayer({
+        fullName: row.fullName,
+        primaryPhone: normalizePhoneNumber(row.primaryPhone) ?? undefined,
+        primaryEmail: normalizeOptionalEmail(row.primaryEmail) ?? undefined,
+        specialization: row.specialization,
+        battingStyle: row.battingStyle,
+        bowlingStyle: row.bowlingStyle,
+        city: row.city || undefined,
+        country: "India",
+        defaultBasePricePaise: row.defaultBasePricePaise,
+      });
+      created.push({ fullName: player.full_name, playerCode: player.player_code });
+    } catch (error) {
+      errors.push({
+        row: rowNum,
+        fullName: row.fullName,
+        reason: friendlyDbError(error),
+      });
+    }
+  }
+
+  revalidatePath("/players");
+  revalidatePath("/dashboard");
+
+  return {
+    success: true,
+    data: {
+      createdCount: created.length,
+      skippedCount: errors.length,
+      created,
+      errors,
+    },
+  };
 }
 
 export async function updatePlayerAction(input: unknown): Promise<ActionResult> {

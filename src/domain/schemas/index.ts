@@ -121,6 +121,30 @@ export const updatePlayerSchema = createPlayerSchema.extend({
   playerId: uuidSchema,
 });
 
+export const bulkPlayerRowSchema = z.object({
+  fullName: z.string().trim().min(2, "Full name must be at least 2 characters.").max(120),
+  primaryPhone: z
+    .string()
+    .trim()
+    .max(20)
+    .refine((val) => !val || isValidPhoneNumber(val), "Enter a valid mobile number.")
+    .optional()
+    .or(z.literal("")),
+  primaryEmail: z.email("Enter a valid email address.").optional().or(z.literal("")),
+  specialization: SPECIALIZATION_ENUM.default("all_rounder"),
+  battingStyle: BATTING_STYLE_ENUM.default("right_hand_bat"),
+  bowlingStyle: BOWLING_STYLE_ENUM.default("none"),
+  city: z.string().trim().max(80).optional().or(z.literal("")),
+  defaultBasePricePaise: paiseSchema.default(10_000_000),
+});
+
+export const bulkCreatePlayersSchema = z.object({
+  rows: z
+    .array(bulkPlayerRowSchema)
+    .min(1, "Add at least one player row.")
+    .max(200, "Maximum 200 players can be imported at once."),
+});
+
 export const tournamentRegistrationSchema = z.object({
   tournamentId: uuidSchema,
   playerId: uuidSchema,

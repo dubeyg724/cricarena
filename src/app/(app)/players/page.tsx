@@ -123,6 +123,7 @@ export default async function PlayersPage({
           initialSearch={search}
           initialSpec={specialization}
           canCreatePlayer={canCreatePlayer}
+          isSuperAdmin={isSuperAdmin}
         />
       )}
     </div>
