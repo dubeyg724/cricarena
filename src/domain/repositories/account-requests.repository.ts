@@ -19,11 +19,26 @@ export interface AccountRequestRow {
   avatarUrl: string | null;
 }
 
-export async function listAccountRequests(
+export interface AccountRequestsListResult {
+  rows: AccountRequestRow[];
+  migrationMissing: boolean;
+  error?: string;
+}
+
+function isMissingTableError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("could not find the table") ||
+    lower.includes("does not exist") ||
+    lower.includes("schema cache")
+  );
+}
+
+export async function listAccountRequestsSafe(
   status?: AccountRequestStatus
-): Promise<AccountRequestRow[]> {
+): Promise<AccountRequestsListResult> {
   const supabase = await createServerSupabaseClient();
-  if (!supabase) return [];
+  if (!supabase) return { rows: [], migrationMissing: false };
 
   let query = supabase
     .from("account_requests")
@@ -36,11 +51,18 @@ export async function listAccountRequests(
 
   const reqRes = await query;
   if (reqRes.error) {
-    throw new Error(reqRes.error.message);
+    if (isMissingTableError(reqRes.error.message)) {
+      return {
+        rows: [],
+        migrationMissing: true,
+        error: reqRes.error.message,
+      };
+    }
+    return { rows: [], migrationMissing: false, error: reqRes.error.message };
   }
 
   const rows = reqRes.data ?? [];
-  if (rows.length === 0) return [];
+  if (rows.length === 0) return { rows: [], migrationMissing: false };
 
   const userIds = Array.from(
     new Set(
@@ -66,26 +88,39 @@ export async function listAccountRequests(
     profileMap.set(p.user_id, p);
   }
 
-  return rows.map((r) => {
-    const user = userMap.get(r.user_id);
-    const prof = profileMap.get(r.user_id);
-    const reviewerProf = r.reviewed_by ? profileMap.get(r.reviewed_by) : null;
-    return {
-      id: r.id,
-      userId: r.user_id,
-      requestedRole: String(r.requested_role),
-      status: r.status as AccountRequestStatus,
-      rejectionReason: r.rejection_reason ?? null,
-      reviewedBy: r.reviewed_by ?? null,
-      reviewerName: reviewerProf?.full_name ?? null,
-      reviewedAt: r.reviewed_at ? String(r.reviewed_at) : null,
-      createdAt: String(r.created_at),
-      fullName: prof?.full_name ?? user?.phone ?? user?.email ?? "Player",
-      phone: user?.phone ?? null,
-      email: user?.email ?? null,
-      avatarUrl: prof?.avatar_url ?? null,
-    };
-  });
+  return {
+    migrationMissing: false,
+    rows: rows.map((r) => {
+      const user = userMap.get(r.user_id);
+      const prof = profileMap.get(r.user_id);
+      const reviewerProf = r.reviewed_by ? profileMap.get(r.reviewed_by) : null;
+      return {
+        id: r.id,
+        userId: r.user_id,
+        requestedRole: String(r.requested_role),
+        status: r.status as AccountRequestStatus,
+        rejectionReason: r.rejection_reason ?? null,
+        reviewedBy: r.reviewed_by ?? null,
+        reviewerName: reviewerProf?.full_name ?? null,
+        reviewedAt: r.reviewed_at ? String(r.reviewed_at) : null,
+        createdAt: String(r.created_at),
+        fullName: prof?.full_name ?? user?.phone ?? user?.email ?? "Player",
+        phone: user?.phone ?? null,
+        email: user?.email ?? null,
+        avatarUrl: prof?.avatar_url ?? null,
+      };
+    }),
+  };
+}
+
+export async function listAccountRequests(
+  status?: AccountRequestStatus
+): Promise<AccountRequestRow[]> {
+  const result = await listAccountRequestsSafe(status);
+  if (result.error && !result.migrationMissing) {
+    throw new Error(result.error);
+  }
+  return result.rows;
 }
 
 export async function getPendingAccountRequestsCount(): Promise<number> {

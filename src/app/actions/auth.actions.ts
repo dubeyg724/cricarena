@@ -505,6 +505,16 @@ export async function permanentlyDeleteUserAction(input: unknown): Promise<Actio
   });
 
   if (prepErr) {
+    if (
+      prepErr.message.toLowerCase().includes("could not find the function") ||
+      prepErr.message.toLowerCase().includes("schema cache")
+    ) {
+      return {
+        success: false,
+        error:
+          "Database migration 00014 is required before deleting users. Apply supabase/migrations/00012, 00013, and 00014 in your Supabase SQL Editor, then try again.",
+      };
+    }
     return { success: false, error: prepErr.message };
   }
 

@@ -81,7 +81,11 @@ export function UserManagementConsole({
 
   // Pending player approval requests are managed exclusively under Players → Approval Requests
   const managedUsers = React.useMemo(
-    () => users.filter((u) => u.status !== "pending_approval"),
+    () =>
+      users.filter((u) => {
+        const status = String(u.status);
+        return status !== "pending_approval" && status !== "pending_verification";
+      }),
     [users]
   );
 

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { UserCheck, Users } from "lucide-react";
+import { AlertTriangle, UserCheck, Users } from "lucide-react";
 import { SetupBanner } from "@/components/layout/setup-banner";
 import { PlayersDirectory } from "@/components/players/players-directory";
 import { AccountRequestsConsole } from "@/components/admin/account-requests-console";
@@ -8,7 +8,7 @@ import { getCurrentUserContext } from "@/lib/auth/session";
 import { listPlayersPage } from "@/domain/repositories/players.repository";
 import {
   getPendingAccountRequestsCount,
-  listAccountRequests,
+  listAccountRequestsSafe,
 } from "@/domain/repositories/account-requests.repository";
 import type { PlayerSpecialization } from "@/domain/types/database";
 
@@ -38,14 +38,14 @@ export default async function PlayersPage({
     isSuperAdmin ||
     Boolean(currentUser?.tournamentRoles.some((tr) => tr.role === "tournament_admin"));
 
-  const [pendingRequestsCount, playersPage, accountRequests] = await Promise.all([
+  const [pendingRequestsCount, playersPage, requestsResult] = await Promise.all([
     connected && isSuperAdmin ? getPendingAccountRequestsCount() : Promise.resolve(0),
     connected && activeTab === "players"
       ? listPlayersPage({ page, pageSize: 25, search, specialization })
       : Promise.resolve({ items: [], totalCount: 0, page: 1, pageSize: 25 }),
     connected && isSuperAdmin && activeTab === "requests"
-      ? listAccountRequests()
-      : Promise.resolve([]),
+      ? listAccountRequestsSafe()
+      : Promise.resolve({ rows: [], migrationMissing: false }),
   ]);
 
   return (
@@ -85,7 +85,24 @@ export default async function PlayersPage({
       ) : null}
 
       {activeTab === "requests" ? (
-        <AccountRequestsConsole requests={accountRequests} />
+        requestsResult.migrationMissing ? (
+          <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            <div className="space-y-1">
+              <p className="font-semibold">Database migration required</p>
+              <p>
+                The <code className="font-mono">public.account_requests</code> table is not in your
+                Supabase database yet. Run migrations{" "}
+                <code className="font-mono">00012</code>, <code className="font-mono">00013</code>,
+                and <code className="font-mono">00014</code> from{" "}
+                <code className="font-mono">supabase/migrations/</code> in your Supabase SQL Editor
+                and refresh this page.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <AccountRequestsConsole requests={requestsResult.rows} />
+        )
       ) : (
         <PlayersDirectory
           players={playersPage.items}
