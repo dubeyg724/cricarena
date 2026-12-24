@@ -9,7 +9,6 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
-import { AppShell } from "@/components/layout/app-shell";
 import { SetupBanner } from "@/components/layout/setup-banner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -83,12 +82,7 @@ export default async function DashboardPage({
   const isSuperAdmin = Boolean(currentUser?.isSuperAdmin);
 
   return (
-    <AppShell
-      isConnected={overview.isConnected}
-      currentUser={currentUser}
-      pageTitle="Dashboard"
-      pageSubtitle="Platform summary and quick actions"
-    >
+    <>
       <SetupBanner isConnected={overview.isConnected} />
 
       {params.error === "unauthorized" ? (
@@ -194,6 +188,6 @@ export default async function DashboardPage({
           )}
         </CardContent>
       </Card>
-    </AppShell>
+    </>
   );
 }

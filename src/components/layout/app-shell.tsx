@@ -55,9 +55,87 @@ interface AppShellProps {
   children: React.ReactNode;
   isConnected: boolean;
   currentUser?: ShellUserSummary | null;
-  pageTitle: string;
+  pageTitle?: string;
   pageSubtitle?: string;
 }
+
+const ROUTE_TITLES: Array<{ match: (path: string) => boolean; title: string; subtitle: string }> = [
+  {
+    match: (p) => p === "/dashboard",
+    title: "Dashboard",
+    subtitle: "Platform summary and quick actions",
+  },
+  {
+    match: (p) => p === "/tournaments",
+    title: "Tournaments",
+    subtitle: "Seasons, tournament configurations, and registration queues",
+  },
+  {
+    match: (p) => p.startsWith("/tournaments/"),
+    title: "Tournament Details",
+    subtitle: "Settings, registrations, and overview",
+  },
+  {
+    match: (p) => p === "/players",
+    title: "Players",
+    subtitle: "Central player profiles with search, filtering, and pagination",
+  },
+  {
+    match: (p) => p.startsWith("/players/"),
+    title: "Player Profile",
+    subtitle: "Central profile, tournament participation, and career stats",
+  },
+  {
+    match: (p) => p === "/register",
+    title: "Player Registration",
+    subtitle: "Create your player profile and apply to open tournaments",
+  },
+  {
+    match: (p) => p.startsWith("/teams"),
+    title: "Teams",
+    subtitle: "Franchises, tournament squads, leadership, and purse ledger",
+  },
+  {
+    match: (p) => p === "/auctions",
+    title: "Auction",
+    subtitle: "Auction sessions, rules, and approved player pools",
+  },
+  {
+    match: (p) => p.startsWith("/auctions/"),
+    title: "Live Auction Room",
+    subtitle: "Real-time bidding, timer, and team purse tracking",
+  },
+  {
+    match: (p) => p === "/matches",
+    title: "Matches",
+    subtitle: "Fixtures, match officials, toss, and live scoring",
+  },
+  {
+    match: (p) => p.startsWith("/matches/"),
+    title: "Match Centre",
+    subtitle: "Live scorer and auto-generated scorecard",
+  },
+  {
+    match: (p) => p.startsWith("/stats"),
+    title: "Statistics",
+    subtitle: "Leaderboards, career aggregates, awards, and points table",
+  },
+  {
+    match: (p) => p.startsWith("/reports"),
+    title: "Reports",
+    subtitle: "Auction expenditure reports and exports",
+  },
+  {
+    match: (p) => p.startsWith("/admin"),
+    title: "Settings",
+    subtitle: "Player approvals, users, roles, and audit logs",
+  },
+  {
+    match: (p) => p.startsWith("/profile"),
+    title: "My Profile",
+    subtitle: "Account details and assigned roles",
+  },
+];
 
 function getVisibleNavKeys(
   isConnected: boolean,
@@ -158,6 +236,10 @@ export function AppShell({
 }: AppShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = React.useState(false);
+
+  const routeMeta = ROUTE_TITLES.find((r) => r.match(pathname));
+  const resolvedTitle = pageTitle ?? routeMeta?.title ?? "CricArena";
+  const resolvedSubtitle = pageSubtitle ?? routeMeta?.subtitle;
 
   const primaryRole = currentUser?.isSuperAdmin
     ? ROLE_DEFINITIONS.super_admin.shortLabel
@@ -317,10 +399,10 @@ export function AppShell({
             </button>
             <div>
               <h1 className="text-base font-semibold tracking-tight text-slate-900 sm:text-lg">
-                {pageTitle}
+                {resolvedTitle}
               </h1>
-              {pageSubtitle ? (
-                <p className="hidden text-xs text-slate-500 sm:block">{pageSubtitle}</p>
+              {resolvedSubtitle ? (
+                <p className="hidden text-xs text-slate-500 sm:block">{resolvedSubtitle}</p>
               ) : null}
             </div>
           </div>

@@ -1,7 +1,6 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { AppShell } from "@/components/layout/app-shell";
 import { TournamentDetailConsole } from "@/components/tournaments/tournament-detail-console";
 import { getCurrentUserContext } from "@/lib/auth/session";
 import {
@@ -41,19 +40,21 @@ export default async function TournamentDetailPage({
     );
 
   return (
-    <AppShell
-      isConnected={true}
-      currentUser={currentUser}
-      pageTitle={data.tournament.name}
-      pageSubtitle={`${data.tournament.season_label} · ${data.tournament.format.toUpperCase()} (${data.tournament.overs_per_innings} ov)`}
-    >
-      <Link
-        href="/tournaments"
-        className="mb-4 inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-emerald-700"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" />
-        Back to Tournaments
-      </Link>
+    <>
+      <div className="mb-4 flex flex-col gap-1">
+        <Link
+          href="/tournaments"
+          className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-emerald-700"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back to Tournaments
+        </Link>
+        <h2 className="text-lg font-bold tracking-tight text-slate-900">{data.tournament.name}</h2>
+        <p className="text-xs text-slate-500">
+          {data.tournament.season_label} · {data.tournament.format.toUpperCase()} (
+          {data.tournament.overs_per_innings} ov)
+        </p>
+      </div>
 
       <TournamentDetailConsole
         tournament={data.tournament}
@@ -64,6 +65,6 @@ export default async function TournamentDetailPage({
         isTournamentAdmin={isTournamentAdmin}
         isSuperAdmin={isSuperAdmin}
       />
-    </AppShell>
+    </>
   );
 }

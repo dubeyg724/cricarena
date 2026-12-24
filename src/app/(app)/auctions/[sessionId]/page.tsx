@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
-import { AppShell } from "@/components/layout/app-shell";
 import { LiveAuctionRoom } from "@/components/auctions/live-auction-room";
 import { getCurrentUserContext } from "@/lib/auth/session";
 import { getLiveAuctionState } from "@/domain/repositories/live-auction.repository";
@@ -30,25 +29,26 @@ export default async function LiveAuctionRoomPage({
     );
 
   return (
-    <AppShell
-      isConnected={true}
-      currentUser={currentUser}
-      pageTitle={state.session.name}
-      pageSubtitle={`${state.session.tournamentName} · Real-Time Live Auction Room`}
-    >
-      <Link
-        href={`/auctions?tournament=${state.session.tournamentId}&session=${sessionId}`}
-        className="mb-4 inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-emerald-700"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" />
-        Back to Auction Configuration
-      </Link>
+    <>
+      <div className="mb-4 flex flex-col gap-1">
+        <Link
+          href={`/auctions?tournament=${state.session.tournamentId}&session=${sessionId}`}
+          className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-emerald-700"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back to Auction Configuration
+        </Link>
+        <h2 className="text-lg font-bold tracking-tight text-slate-900">{state.session.name}</h2>
+        <p className="text-xs text-slate-500">
+          {state.session.tournamentName} · Real-Time Live Auction Room
+        </p>
+      </div>
 
       <LiveAuctionRoom
         state={state}
         currentUserId={currentUser?.id ?? null}
         isAdmin={isAdmin}
       />
-    </AppShell>
+    </>
   );
 }

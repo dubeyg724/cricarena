@@ -1,4 +1,3 @@
-import { AppShell } from "@/components/layout/app-shell";
 import { SetupBanner } from "@/components/layout/setup-banner";
 import { PlayersDirectory } from "@/components/players/players-directory";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
@@ -36,12 +35,7 @@ export default async function PlayersPage({
     Boolean(currentUser?.tournamentRoles.some((tr) => tr.role === "tournament_admin"));
 
   return (
-    <AppShell
-      isConnected={connected}
-      currentUser={currentUser}
-      pageTitle="Players"
-      pageSubtitle="Central player profiles with server-side search, filtering, and pagination"
-    >
+    <>
       <SetupBanner isConnected={connected} />
       <PlayersDirectory
         players={playersPage.items}
@@ -52,6 +46,6 @@ export default async function PlayersPage({
         initialSpec={specialization}
         canCreatePlayer={canCreatePlayer}
       />
-    </AppShell>
+    </>
   );
 }

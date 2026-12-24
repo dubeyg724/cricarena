@@ -1,4 +1,3 @@
-import { AppShell } from "@/components/layout/app-shell";
 import { SetupBanner } from "@/components/layout/setup-banner";
 import { TournamentsWorkspace } from "@/components/tournaments/tournaments-workspace";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
@@ -16,18 +15,13 @@ export default async function TournamentsPage() {
   ]);
 
   return (
-    <AppShell
-      isConnected={connected}
-      currentUser={currentUser}
-      pageTitle="Tournaments & Seasons"
-      pageSubtitle="Independent seasons, tournament configurations, registration queues, and settings"
-    >
+    <>
       <SetupBanner isConnected={connected} />
       <TournamentsWorkspace
         seasons={seasons}
         tournaments={tournaments}
         canCreate={Boolean(currentUser?.isSuperAdmin)}
       />
-    </AppShell>
+    </>
   );
 }

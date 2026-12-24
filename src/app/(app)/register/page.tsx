@@ -1,5 +1,4 @@
 import { UserPlus } from "lucide-react";
-import { AppShell } from "@/components/layout/app-shell";
 import { SetupBanner } from "@/components/layout/setup-banner";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SelfRegisterFlow } from "@/components/players/self-register-flow";
@@ -15,20 +14,16 @@ export default async function SelfRegisterPage() {
 
   if (!connected) {
     return (
-      <AppShell
-        isConnected={false}
-        pageTitle="Player Self-Registration"
-        pageSubtitle="Workflow A: Create your central player profile and apply to open tournaments"
-      >
+      <>
         <SetupBanner isConnected={false} />
         <EmptyState
           icon={UserPlus}
           title="Connect Supabase to enable player self-registration"
           description="Self-registered players enter Pending status and require tournament-specific admin approval before entering any auction pool."
           actionLabel="Back to Dashboard"
-          actionHref="/"
+          actionHref="/dashboard"
         />
-      </AppShell>
+      </>
     );
   }
 
@@ -39,19 +34,12 @@ export default async function SelfRegisterPage() {
   ]);
 
   return (
-    <AppShell
-      isConnected={true}
-      currentUser={currentUser}
-      pageTitle="Player Self-Registration"
-      pageSubtitle="Create your reusable player profile once and submit tournament registrations for approval"
-    >
-      <SelfRegisterFlow
-        userEmail={currentUser.email ?? ""}
-        userFullName={currentUser.fullName}
-        existingPlayer={linked?.player ?? null}
-        existingProfile={linked?.profile ?? null}
-        openTournaments={openTournaments}
-      />
-    </AppShell>
+    <SelfRegisterFlow
+      userEmail={currentUser.email ?? ""}
+      userFullName={currentUser.fullName}
+      existingPlayer={linked?.player ?? null}
+      existingProfile={linked?.profile ?? null}
+      openTournaments={openTournaments}
+    />
   );
 }

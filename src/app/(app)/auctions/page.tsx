@@ -1,21 +1,24 @@
-import { AppShell } from "@/components/layout/app-shell";
 import { SetupBanner } from "@/components/layout/setup-banner";
-import { MatchesWorkspace } from "@/components/matches/matches-workspace";
+import { AuctionConfigWorkspace } from "@/components/auctions/auction-config-workspace";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { getCurrentUserContext } from "@/lib/auth/session";
 import { listTournaments } from "@/domain/repositories/tournaments.repository";
 import { listTournamentTeamSummaries } from "@/domain/repositories/teams.repository";
-import { listTournamentMatches } from "@/domain/repositories/scoring.repository";
+import {
+  getAuctionPoolAndEligible,
+  listAuctionSessionsWithConfig,
+} from "@/domain/repositories/auction-config.repository";
 
 export const dynamic = "force-dynamic";
 
-export default async function MatchesPage({
+export default async function AuctionsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tournament?: string }>;
+  searchParams: Promise<{ tournament?: string; session?: string }>;
 }) {
   const connected = isSupabaseConfigured();
   const params = await searchParams;
+
   const [currentUser, tournaments] = await Promise.all([
     getCurrentUserContext(),
     connected ? listTournaments() : Promise.resolve([]),
@@ -26,16 +29,27 @@ export default async function MatchesPage({
       ? params.tournament
       : tournaments[0]?.id ?? "";
 
-  const [teams, matches] =
+  const [sessions, teams] =
     connected && selectedTournamentId
       ? await Promise.all([
+          listAuctionSessionsWithConfig(selectedTournamentId),
           listTournamentTeamSummaries(selectedTournamentId),
-          listTournamentMatches(selectedTournamentId),
         ])
       : [[], []];
 
-  const isAdmin =
-    Boolean(currentUser?.isSuperAdmin) ||
+  const selectedSessionId =
+    params.session && sessions.some((s) => s.id === params.session)
+      ? params.session
+      : sessions[0]?.id ?? "";
+
+  const { pool, eligible } =
+    connected && selectedSessionId && selectedTournamentId
+      ? await getAuctionPoolAndEligible(selectedSessionId, selectedTournamentId)
+      : { pool: [], eligible: [] };
+
+  const isSuperAdmin = Boolean(currentUser?.isSuperAdmin);
+  const isTournamentAdmin =
+    isSuperAdmin ||
     Boolean(
       selectedTournamentId &&
         currentUser?.tournamentRoles.some(
@@ -44,20 +58,18 @@ export default async function MatchesPage({
     );
 
   return (
-    <AppShell
-      isConnected={connected}
-      currentUser={currentUser}
-      pageTitle="Matches & Ball-by-Ball Scoring"
-      pageSubtitle="Fixture scheduling, match officials, toss, tablet-friendly scoring, and auto-generated scorecards"
-    >
+    <>
       <SetupBanner isConnected={connected} />
-      <MatchesWorkspace
+      <AuctionConfigWorkspace
         tournaments={tournaments}
         selectedTournamentId={selectedTournamentId}
+        sessions={sessions}
+        selectedSessionId={selectedSessionId}
         teams={teams}
-        matches={matches}
-        isAdmin={isAdmin}
+        pool={pool}
+        eligible={eligible}
+        isTournamentAdmin={isTournamentAdmin}
       />
-    </AppShell>
+    </>
   );
 }

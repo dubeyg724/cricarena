@@ -1,4 +1,3 @@
-import { AppShell } from "@/components/layout/app-shell";
 import { SetupBanner } from "@/components/layout/setup-banner";
 import { TeamsWorkspace } from "@/components/teams/teams-workspace";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
@@ -50,12 +49,7 @@ export default async function TeamsPage({
     );
 
   return (
-    <AppShell
-      isConnected={connected}
-      currentUser={currentUser}
-      pageTitle="Teams, Squads & Purse Summary"
-      pageSubtitle="Team CRUD, tournament enrollment, captain/vice-captain assignment, and immutable INR purse ledger"
-    >
+    <>
       <SetupBanner isConnected={connected} />
       <TeamsWorkspace
         tournaments={tournaments}
@@ -67,6 +61,6 @@ export default async function TeamsPage({
         isSuperAdmin={isSuperAdmin}
         isTournamentAdmin={isTournamentAdmin}
       />
-    </AppShell>
+    </>
   );
 }

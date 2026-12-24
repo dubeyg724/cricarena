@@ -1,5 +1,4 @@
 import { ShieldCheck, User } from "lucide-react";
-import { AppShell } from "@/components/layout/app-shell";
 import { SetupBanner } from "@/components/layout/setup-banner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -16,12 +15,7 @@ export default async function ProfilePage() {
   const user = connected ? await requireAuthenticatedUser("/profile") : null;
 
   return (
-    <AppShell
-      isConnected={connected}
-      currentUser={user}
-      pageTitle="My Profile"
-      pageSubtitle="Manage your account profile and inspect your assigned global and tournament roles"
-    >
+    <>
       <SetupBanner isConnected={connected} />
 
       {!user ? (
@@ -107,6 +101,6 @@ export default async function ProfilePage() {
           </Card>
         </div>
       )}
-    </AppShell>
+    </>
   );
 }

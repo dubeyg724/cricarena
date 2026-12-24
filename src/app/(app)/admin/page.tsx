@@ -1,5 +1,4 @@
 import { ShieldCheck } from "lucide-react";
-import { AppShell } from "@/components/layout/app-shell";
 import { SetupBanner } from "@/components/layout/setup-banner";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,12 +18,7 @@ export default async function AdminPage() {
 
   if (!connected) {
     return (
-      <AppShell
-        isConnected={false}
-        currentUser={null}
-        pageTitle="Users, Roles & Audit Logs"
-        pageSubtitle="Global Super Admin console for RBAC enforcement and tournament-specific assignments"
-      >
+      <>
         <SetupBanner isConnected={false} />
 
         <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -50,9 +44,9 @@ export default async function AdminPage() {
           title="Connect Supabase to manage users and roles"
           description="All 6 roles, tournament_user_roles, atomic RBAC RPCs (assign_global_role, assign_tournament_role, revoke_*, update_user_account_status), and immutable audit_logs are ready."
           actionLabel="Back to Dashboard"
-          actionHref="/"
+          actionHref="/dashboard"
         />
-      </AppShell>
+      </>
     );
   }
 
@@ -64,18 +58,11 @@ export default async function AdminPage() {
   ]);
 
   return (
-    <AppShell
-      isConnected={true}
-      currentUser={currentUser}
-      pageTitle="Settings"
-      pageSubtitle="Global Super Admin console — player approvals, users, roles, and audit logs"
-    >
-      <UserManagementConsole
-        users={users}
-        tournaments={tournaments}
-        auditLogs={auditLogs}
-        currentUserId={currentUser.id}
-      />
-    </AppShell>
+    <UserManagementConsole
+      users={users}
+      tournaments={tournaments}
+      auditLogs={auditLogs}
+      currentUserId={currentUser.id}
+    />
   );
 }
