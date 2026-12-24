@@ -1,0 +1,264 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  createPlayerSchema,
+  createSeasonSchema,
+  createTournamentSchema,
+  reviewRegistrationSchema,
+  tournamentRegistrationSchema,
+  tournamentSettingsSchema,
+  updatePlayerSchema,
+  updateTournamentSchema,
+  withdrawRegistrationSchema,
+} from "@/domain/schemas";
+import {
+  createSeason,
+  createTournament,
+  deleteTournament,
+  updateTournament,
+  updateTournamentSettings,
+} from "@/domain/repositories/tournaments.repository";
+import {
+  createCentralPlayer,
+  detectDuplicatePlayers,
+  registerPlayerForTournament,
+  reviewRegistration,
+  updateCentralPlayer,
+  withdrawOwnRegistration,
+} from "@/domain/repositories/players.repository";
+import type { ActionResult, Player, Season, Tournament, TournamentRegistration, TournamentSettings } from "@/domain/types/database";
+import { getErrorMessage } from "@/lib/utils";
+
+function friendlyDbError(error: unknown): string {
+  const msg = getErrorMessage(error);
+  if (msg.includes("tournament_registrations_tournament_id_player_id_key") || msg.includes("duplicate key value")) {
+    return "Duplicate record prevented: this player is already registered for the selected tournament (or email/phone already exists in the central database).";
+  }
+  return msg;
+}
+
+export async function createSeasonAction(input: unknown): Promise<ActionResult<Season>> {
+  const parsed = createSeasonSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid season details." };
+  }
+  try {
+    const season = await createSeason(parsed.data);
+    revalidatePath("/tournaments");
+    return { success: true, data: season };
+  } catch (error) {
+    return { success: false, error: friendlyDbError(error) };
+  }
+}
+
+export async function createTournamentActionV2(input: unknown): Promise<ActionResult<Tournament>> {
+  const parsed = createTournamentSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid tournament details." };
+  }
+  try {
+    const t = await createTournament(parsed.data);
+    revalidatePath("/tournaments");
+    revalidatePath("/");
+    return { success: true, data: t };
+  } catch (error) {
+    return { success: false, error: friendlyDbError(error) };
+  }
+}
+
+export async function updateTournamentAction(input: unknown): Promise<ActionResult<Tournament>> {
+  const parsed = updateTournamentSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid tournament update." };
+  }
+  try {
+    const { id, ...rest } = parsed.data;
+    const t = await updateTournament(id, rest);
+    revalidatePath(`/tournaments/${id}`);
+    revalidatePath("/tournaments");
+    revalidatePath("/");
+    return { success: true, data: t };
+  } catch (error) {
+    return { success: false, error: friendlyDbError(error) };
+  }
+}
+
+export async function deleteTournamentAction(id: string): Promise<ActionResult> {
+  try {
+    await deleteTournament(id);
+    revalidatePath("/tournaments");
+    revalidatePath("/");
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: friendlyDbError(error) };
+  }
+}
+
+export async function updateTournamentSettingsAction(
+  input: unknown
+): Promise<ActionResult<TournamentSettings>> {
+  const parsed = tournamentSettingsSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid settings." };
+  }
+  try {
+    const settings = await updateTournamentSettings(parsed.data);
+    revalidatePath(`/tournaments/${parsed.data.tournamentId}`);
+    return { success: true, data: settings };
+  } catch (error) {
+    return { success: false, error: friendlyDbError(error) };
+  }
+}
+
+export async function checkDuplicatesAction(params: {
+  fullName: string;
+  email?: string;
+  phone?: string;
+  dateOfBirth?: string;
+}) {
+  return detectDuplicatePlayers(params);
+}
+
+export async function createPlayerAction(input: unknown): Promise<ActionResult<Player>> {
+  const parsed = createPlayerSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid player profile." };
+  }
+  try {
+    let userId: string | null = null;
+    if (parsed.data.linkToCurrentUser) {
+      const supabase = await createServerSupabaseClient();
+      const { data } = (await supabase?.auth.getUser()) ?? { data: { user: null } };
+      if (!data.user) {
+        return { success: false, error: "Sign in required to link a player profile." };
+      }
+      userId = data.user.id;
+    }
+
+    const player = await createCentralPlayer({
+      fullName: parsed.data.fullName,
+      primaryEmail: parsed.data.primaryEmail || undefined,
+      primaryPhone: parsed.data.primaryPhone || undefined,
+      dateOfBirth: parsed.data.dateOfBirth || undefined,
+      specialization: parsed.data.specialization,
+      battingStyle: parsed.data.battingStyle,
+      bowlingStyle: parsed.data.bowlingStyle,
+      jerseyNumber: parsed.data.jerseyNumber ?? null,
+      city: parsed.data.city || undefined,
+      state: parsed.data.state || undefined,
+      country: parsed.data.country,
+      isOverseas: parsed.data.isOverseas,
+      avatarUrl: parsed.data.avatarUrl || undefined,
+      bio: parsed.data.bio || undefined,
+      defaultBasePricePaise: parsed.data.defaultBasePricePaise,
+      userId,
+    });
+
+    revalidatePath("/players");
+    revalidatePath("/register");
+    revalidatePath("/");
+    return { success: true, data: player };
+  } catch (error) {
+    return { success: false, error: friendlyDbError(error) };
+  }
+}
+
+export async function updatePlayerAction(input: unknown): Promise<ActionResult> {
+  const parsed = updatePlayerSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid player update." };
+  }
+  try {
+    await updateCentralPlayer(parsed.data.playerId, {
+      fullName: parsed.data.fullName,
+      primaryEmail: parsed.data.primaryEmail || undefined,
+      primaryPhone: parsed.data.primaryPhone || undefined,
+      dateOfBirth: parsed.data.dateOfBirth || undefined,
+      specialization: parsed.data.specialization,
+      battingStyle: parsed.data.battingStyle,
+      bowlingStyle: parsed.data.bowlingStyle,
+      jerseyNumber: parsed.data.jerseyNumber ?? null,
+      city: parsed.data.city || undefined,
+      state: parsed.data.state || undefined,
+      country: parsed.data.country,
+      isOverseas: parsed.data.isOverseas,
+      avatarUrl: parsed.data.avatarUrl || undefined,
+      bio: parsed.data.bio || undefined,
+      defaultBasePricePaise: parsed.data.defaultBasePricePaise,
+    });
+    revalidatePath(`/players/${parsed.data.playerId}`);
+    revalidatePath("/players");
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: friendlyDbError(error) };
+  }
+}
+
+export async function registerPlayerAction(
+  input: unknown
+): Promise<ActionResult<TournamentRegistration>> {
+  const parsed = tournamentRegistrationSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid registration." };
+  }
+  try {
+    const reg = await registerPlayerForTournament({
+      tournamentId: parsed.data.tournamentId,
+      playerId: parsed.data.playerId,
+      source: parsed.data.source,
+      requestedBasePricePaise: parsed.data.requestedBasePricePaise,
+      notes: parsed.data.notes || undefined,
+    });
+    revalidatePath(`/tournaments/${parsed.data.tournamentId}`);
+    revalidatePath(`/players/${parsed.data.playerId}`);
+    revalidatePath("/register");
+    revalidatePath("/tournaments");
+    revalidatePath("/");
+    return { success: true, data: reg };
+  } catch (error) {
+    return { success: false, error: friendlyDbError(error) };
+  }
+}
+
+export async function reviewRegistrationActionV2(
+  input: unknown
+): Promise<ActionResult<TournamentRegistration>> {
+  const parsed = reviewRegistrationSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid review input." };
+  }
+  try {
+    const reg = await reviewRegistration({
+      registrationId: parsed.data.registrationId,
+      status: parsed.data.status,
+      approvedBasePricePaise: parsed.data.approvedBasePricePaise,
+      rejectionReason: parsed.data.rejectionReason || undefined,
+    });
+    revalidatePath(`/tournaments/${reg.tournament_id}`);
+    revalidatePath(`/players/${reg.player_id}`);
+    revalidatePath("/");
+    return { success: true, data: reg };
+  } catch (error) {
+    return { success: false, error: friendlyDbError(error) };
+  }
+}
+
+export async function withdrawRegistrationAction(
+  input: unknown
+): Promise<ActionResult<TournamentRegistration>> {
+  const parsed = withdrawRegistrationSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid withdrawal request." };
+  }
+  try {
+    const reg = await withdrawOwnRegistration(parsed.data.registrationId, parsed.data.reason || undefined);
+    revalidatePath(`/tournaments/${reg.tournament_id}`);
+    revalidatePath(`/players/${reg.player_id}`);
+    revalidatePath("/register");
+    return { success: true, data: reg };
+  } catch (error) {
+    return { success: false, error: friendlyDbError(error) };
+  }
+}
