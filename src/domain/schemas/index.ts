@@ -153,6 +153,14 @@ export const tournamentRegistrationSchema = z.object({
   notes: z.string().trim().max(500).optional().or(z.literal("")),
 });
 
+export const bulkTournamentRegistrationSchema = z.object({
+  tournamentId: uuidSchema,
+  playerIds: z
+    .array(uuidSchema)
+    .min(1, "Select at least one player.")
+    .max(200, "Select up to 200 players at once."),
+});
+
 export const reviewRegistrationSchema = z.object({
   registrationId: uuidSchema,
   status: z.enum(["approved", "rejected", "withdrawn"]),

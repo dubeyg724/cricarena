@@ -5,6 +5,7 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { assertSuperAdminAction } from "@/lib/auth/session";
 import {
   bulkCreatePlayersSchema,
+  bulkTournamentRegistrationSchema,
   createPlayerSchema,
   createSeasonSchema,
   createTournamentSchema,
@@ -299,6 +300,52 @@ export async function registerPlayerAction(
   } catch (error) {
     return { success: false, error: friendlyDbError(error) };
   }
+}
+
+export async function bulkRegisterPlayersAction(input: unknown): Promise<
+  ActionResult<{
+    addedCount: number;
+    skippedCount: number;
+    errors: Array<{ playerId: string; reason: string }>;
+  }>
+> {
+  const parsed = bulkTournamentRegistrationSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid player selection.",
+    };
+  }
+
+  let addedCount = 0;
+  const errors: Array<{ playerId: string; reason: string }> = [];
+
+  for (const playerId of parsed.data.playerIds) {
+    try {
+      await registerPlayerForTournament({
+        tournamentId: parsed.data.tournamentId,
+        playerId,
+        source: "admin",
+      });
+      addedCount += 1;
+    } catch (error) {
+      errors.push({ playerId, reason: friendlyDbError(error) });
+    }
+  }
+
+  revalidatePath(`/tournaments/${parsed.data.tournamentId}`);
+  revalidatePath("/tournaments");
+  revalidatePath("/players");
+  revalidatePath("/dashboard");
+
+  return {
+    success: true,
+    data: {
+      addedCount,
+      skippedCount: errors.length,
+      errors,
+    },
+  };
 }
 
 export async function reviewRegistrationActionV2(

@@ -30,6 +30,7 @@ import type {
   TournamentStatus,
 } from "@/domain/types/database";
 import {
+  bulkRegisterPlayersAction,
   deleteTournamentAction,
   registerPlayerAction,
   reviewRegistrationActionV2,
@@ -72,6 +73,7 @@ export function TournamentDetailConsole({
   const [tab, setTab] = React.useState<"registrations" | "details" | "settings">("registrations");
   const [statusFilter, setStatusFilter] = React.useState<"all" | RegistrationStatus>("all");
   const [playerSearch, setPlayerSearch] = React.useState("");
+  const [selectedPlayerIds, setSelectedPlayerIds] = React.useState<Set<string>>(() => new Set());
   const [busy, setBusy] = React.useState<string | null>(null);
   const [feedback, setFeedback] = React.useState<{ type: "ok" | "err"; msg: string } | null>(null);
   const [rejectReason, setRejectReason] = React.useState<Record<string, string>>({});
@@ -125,19 +127,69 @@ export function TournamentDetailConsole({
     [registrations]
   );
 
-  const matchingUnregisteredPlayers = React.useMemo(() => {
+  const unregisteredPlayers = React.useMemo(() => {
     const q = playerSearch.trim().toLowerCase();
-    if (!q) return [];
-    return allPlayers
-      .filter(
-        (p) =>
-          !registeredIds.has(p.id) &&
-          (p.full_name.toLowerCase().includes(q) ||
-            p.player_code.toLowerCase().includes(q) ||
-            (p.primary_email ?? "").toLowerCase().includes(q))
-      )
-      .slice(0, 6);
+    return allPlayers.filter((p) => {
+      if (registeredIds.has(p.id)) return false;
+      if (!q) return true;
+      return (
+        p.full_name.toLowerCase().includes(q) ||
+        p.player_code.toLowerCase().includes(q) ||
+        (p.primary_phone ?? "").toLowerCase().includes(q) ||
+        (p.primary_email ?? "").toLowerCase().includes(q)
+      );
+    });
   }, [allPlayers, playerSearch, registeredIds]);
+
+  const togglePlayerSelection = (playerId: string) => {
+    setSelectedPlayerIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(playerId)) next.delete(playerId);
+      else next.add(playerId);
+      return next;
+    });
+  };
+
+  const allVisibleSelected =
+    unregisteredPlayers.length > 0 &&
+    unregisteredPlayers.every((p) => selectedPlayerIds.has(p.id));
+
+  const handleToggleSelectAll = () => {
+    setSelectedPlayerIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const p of unregisteredPlayers) next.delete(p.id);
+      } else {
+        for (const p of unregisteredPlayers) next.add(p.id);
+      }
+      return next;
+    });
+  };
+
+  const handleBulkRegisterSelected = async () => {
+    const ids = Array.from(selectedPlayerIds);
+    if (ids.length === 0) return;
+    setFeedback(null);
+    setBusy("bulk-reg");
+    const res = await bulkRegisterPlayersAction({
+      tournamentId: tournament.id,
+      playerIds: ids,
+    });
+    setBusy(null);
+    if (!res.success || !res.data) {
+      setFeedback({ type: "err", msg: res.error ?? "Failed to add selected players." });
+      return;
+    }
+    setSelectedPlayerIds(new Set());
+    setFeedback({
+      type: res.data.addedCount > 0 ? "ok" : "err",
+      msg:
+        res.data.skippedCount > 0
+          ? `Added & approved ${res.data.addedCount} player(s). ${res.data.skippedCount} skipped.`
+          : `Added & approved ${res.data.addedCount} player(s) to this tournament.`,
+    });
+    router.refresh();
+  };
 
   const handleReview = async (
     registrationId: string,
@@ -304,67 +356,117 @@ export function TournamentDetailConsole({
           {isTournamentAdmin ? (
             <Card className="border-emerald-200/80">
               <CardHeader>
-                <CardTitle>Workflow B — Direct Admin Registration</CardTitle>
+                <CardTitle>Select Players for Tournament</CardTitle>
                 <CardDescription>
-                  Search existing central players (no duplicates) or{" "}
+                  Check one or more central players below to register and approve them in one click.{" "}
                   <Link href="/players" className="font-semibold text-emerald-700 underline">
-                    create a new central player
-                  </Link>{" "}
-                  first. Admin-registered players are approved immediately with your admin ID logged.
+                    Manage or bulk add central players →
+                  </Link>
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-                  <input
-                    value={playerSearch}
-                    onChange={(e) => setPlayerSearch(e.target.value)}
-                    placeholder="Search central players by name, CRIC code, or email..."
-                    className={`${INPUT_CLASS} pl-9`}
-                  />
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                    <input
+                      value={playerSearch}
+                      onChange={(e) => setPlayerSearch(e.target.value)}
+                      placeholder="Filter players by name, CRIC code, phone, or email..."
+                      className={`${INPUT_CLASS} pl-9`}
+                    />
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {unregisteredPlayers.length > 0 ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy === "bulk-reg"}
+                        onClick={handleToggleSelectAll}
+                      >
+                        {allVisibleSelected ? "Clear Visible" : `Select All (${unregisteredPlayers.length})`}
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={selectedPlayerIds.size === 0 || busy === "bulk-reg"}
+                      onClick={handleBulkRegisterSelected}
+                    >
+                      {busy === "bulk-reg" ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <UserPlus className="h-3.5 w-3.5" />
+                      )}
+                      Add Selected ({selectedPlayerIds.size})
+                    </Button>
+                  </div>
                 </div>
 
-                {playerSearch.trim() ? (
-                  matchingUnregisteredPlayers.length === 0 ? (
-                    <p className="text-xs text-slate-500">
-                      No unregistered central players match &ldquo;{playerSearch}&rdquo;.{" "}
-                      <Link href="/players" className="font-semibold text-emerald-700 underline">
-                        Create a new player profile →
-                      </Link>
-                    </p>
-                  ) : (
-                    <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-slate-50/50">
-                      {matchingUnregisteredPlayers.map((p) => (
-                        <li key={p.id} className="flex items-center justify-between px-3 py-2.5">
-                          <div>
-                            <p className="text-xs font-semibold text-slate-900">
-                              {p.full_name}{" "}
-                              <span className="font-mono text-[11px] font-normal text-slate-500">
-                                ({p.player_code})
-                              </span>
-                            </p>
-                            <p className="text-[11px] text-slate-500">
-                              {p.profile?.specialization.replaceAll("_", " ") ?? "player"} ·{" "}
-                              {p.primary_email ?? "no email"}
-                            </p>
-                          </div>
-                          <Button
-                            size="sm"
-                            disabled={busy === `admreg-${p.id}`}
-                            onClick={() => handleAdminRegister(p.id, p.full_name)}
-                          >
-                            {busy === `admreg-${p.id}` ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <UserPlus className="h-3.5 w-3.5" />
-                            )}
-                            Register &amp; Approve
-                          </Button>
-                        </li>
-                      ))}
+                {unregisteredPlayers.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-slate-200 p-4 text-center text-xs text-slate-500">
+                    {playerSearch.trim()
+                      ? `No unregistered players match "${playerSearch}".`
+                      : "All central players are already registered for this tournament."}
+                  </p>
+                ) : (
+                  <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-200 bg-white">
+                    <ul className="divide-y divide-slate-100">
+                      {unregisteredPlayers.map((p) => {
+                        const checked = selectedPlayerIds.has(p.id);
+                        return (
+                          <li key={p.id}>
+                            <label
+                              className={`flex cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-slate-50 ${
+                                checked ? "bg-emerald-50/60" : ""
+                              }`}
+                            >
+                              <div className="flex min-w-0 items-center gap-3">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={busy === "bulk-reg"}
+                                  onChange={() => togglePlayerSelection(p.id)}
+                                  className="h-4 w-4 shrink-0 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                                />
+                                <div className="min-w-0">
+                                  <p className="truncate text-xs font-semibold text-slate-900">
+                                    {p.full_name}{" "}
+                                    <span className="font-mono text-[11px] font-normal text-slate-500">
+                                      ({p.player_code})
+                                    </span>
+                                  </p>
+                                  <p className="truncate text-[11px] text-slate-500">
+                                    {(p.profile?.specialization ?? "all_rounder").replaceAll("_", " ")}
+                                    {p.primary_phone ? ` · ${p.primary_phone}` : ""}
+                                    {p.primary_email ? ` · ${p.primary_email}` : ""}
+                                  </p>
+                                </div>
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={busy === `admreg-${p.id}` || busy === "bulk-reg"}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  handleAdminRegister(p.id, p.full_name);
+                                }}
+                                className="shrink-0"
+                              >
+                                {busy === `admreg-${p.id}` ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  "Add"
+                                )}
+                              </Button>
+                            </label>
+                          </li>
+                        );
+                      })}
                     </ul>
-                  )
-                ) : null}
+                  </div>
+                )}
               </CardContent>
             </Card>
           ) : null}
