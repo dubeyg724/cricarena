@@ -212,7 +212,6 @@ function getVisibleNavKeys(
   if (roleSet.has("player")) {
     keys.add("dashboard");
     keys.add("tournaments");
-    keys.add("players");
     keys.add("matches");
     keys.add("statistics");
   }
@@ -436,6 +435,7 @@ export function AppShell({
                 <NotificationBell
                   userId={currentUser.id}
                   isConnected={isConnected}
+                  isSuperAdmin={currentUser.isSuperAdmin}
                   initialNotifications={initialNotifications}
                   initialUnreadCount={initialUnreadCount}
                 />

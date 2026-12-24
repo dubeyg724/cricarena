@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { AlertTriangle, UserCheck, Users } from "lucide-react";
 import { SetupBanner } from "@/components/layout/setup-banner";
 import { PlayersDirectory } from "@/components/players/players-directory";
@@ -32,11 +33,21 @@ export default async function PlayersPage({
 
   const currentUser = await getCurrentUserContext();
   const isSuperAdmin = Boolean(currentUser?.isSuperAdmin);
+  const isTournamentAdmin = Boolean(
+    currentUser?.tournamentRoles.some((tr) => tr.role === "tournament_admin")
+  );
+  const isCaptain = Boolean(
+    currentUser?.tournamentRoles.some((tr) => tr.role === "captain")
+  );
+
+  // Plain players do not need access to the full players directory or approval queue
+  if (connected && currentUser && !isSuperAdmin && !isTournamentAdmin && !isCaptain) {
+    redirect("/dashboard");
+  }
+
   const activeTab = isSuperAdmin && params.tab === "requests" ? "requests" : "players";
 
-  const canCreatePlayer =
-    isSuperAdmin ||
-    Boolean(currentUser?.tournamentRoles.some((tr) => tr.role === "tournament_admin"));
+  const canCreatePlayer = isSuperAdmin || isTournamentAdmin;
 
   const [pendingRequestsCount, playersPage, requestsResult] = await Promise.all([
     connected && isSuperAdmin ? getPendingAccountRequestsCount() : Promise.resolve(0),

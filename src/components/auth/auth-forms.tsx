@@ -275,14 +275,35 @@ export function SignUpForm({ disabled }: { disabled?: boolean }) {
 
       <div className="space-y-1.5">
         <label htmlFor="signup-avatar" className="text-xs font-semibold text-slate-700">
-          Profile photograph <span className="font-normal text-slate-400">(optional, max 2 MB)</span>
+          Profile photograph{" "}
+          <span className="font-normal text-slate-400">(optional, JPEG/PNG/WebP, max 100 KB)</span>
         </label>
         <input
           id="signup-avatar"
           type="file"
           accept="image/jpeg,image/png,image/webp"
           disabled={disabled || pending}
-          onChange={(e) => setAvatarFile(e.target.files?.[0] ?? null)}
+          onChange={(e) => {
+            const file = e.target.files?.[0] ?? null;
+            if (!file) {
+              setAvatarFile(null);
+              return;
+            }
+            if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+              setError("Profile photograph must be JPEG, PNG, or WebP.");
+              e.target.value = "";
+              setAvatarFile(null);
+              return;
+            }
+            if (file.size > 100 * 1024) {
+              setError("Profile photograph must be 100 KB or smaller.");
+              e.target.value = "";
+              setAvatarFile(null);
+              return;
+            }
+            setError(null);
+            setAvatarFile(file);
+          }}
           className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-700 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-slate-800 hover:file:bg-slate-200 disabled:opacity-60"
         />
       </div>

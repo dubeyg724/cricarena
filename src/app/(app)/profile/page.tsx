@@ -46,6 +46,7 @@ export default async function ProfilePage() {
                   state: user.state ?? "",
                   country: user.country,
                   bio: user.bio ?? "",
+                  avatarUrl: user.avatarUrl,
                 }}
               />
             </CardContent>

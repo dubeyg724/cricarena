@@ -3,9 +3,12 @@ import {
   Activity,
   AlertTriangle,
   ArrowUpRight,
+  BarChart3,
+  CalendarDays,
   Gavel,
   Radio,
   Trophy,
+  User,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -18,7 +21,7 @@ import { formatDateTime } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-const QUICK_ACTIONS = [
+const ADMIN_QUICK_ACTIONS = [
   {
     href: "/tournaments",
     label: "Create Tournament",
@@ -45,6 +48,33 @@ const QUICK_ACTIONS = [
   },
 ] as const;
 
+const PLAYER_QUICK_LINKS = [
+  {
+    href: "/tournaments",
+    label: "Tournaments",
+    description: "Browse open & active tournaments",
+    icon: Trophy,
+  },
+  {
+    href: "/matches",
+    label: "Matches",
+    description: "View fixtures and live scorecards",
+    icon: CalendarDays,
+  },
+  {
+    href: "/stats",
+    label: "Statistics",
+    description: "Leaderboards and points tables",
+    icon: BarChart3,
+  },
+  {
+    href: "/profile",
+    label: "My Profile",
+    description: "Update details and upload photo",
+    icon: User,
+  },
+] as const;
+
 export default async function DashboardPage({
   searchParams,
 }: {
@@ -55,6 +85,75 @@ export default async function DashboardPage({
     getCurrentUserContext(),
     searchParams,
   ]);
+
+  const isSuperAdmin = Boolean(currentUser?.isSuperAdmin);
+  const isStaff =
+    isSuperAdmin ||
+    Boolean(
+      currentUser?.tournamentRoles.some(
+        (tr) => tr.role === "tournament_admin" || tr.role === "captain" || tr.role === "scorer"
+      )
+    );
+
+  // Clean, focused dashboard for Players (no admin actions, no audit logs)
+  if (overview.isConnected && currentUser && !isStaff) {
+    return (
+      <div className="space-y-6">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Card>
+            <CardContent className="flex items-center justify-between p-5">
+              <div>
+                <p className="text-xs font-medium text-slate-500">Active Tournaments</p>
+                <p className="tabular-nums mt-1.5 text-3xl font-bold tracking-tight text-slate-900">
+                  {overview.activeTournamentsCount}
+                </p>
+              </div>
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#0a1628] text-emerald-400">
+                <Trophy className="h-5 w-5" />
+              </div>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="flex items-center justify-between p-5">
+              <div>
+                <p className="text-xs font-medium text-slate-500">Live Matches</p>
+                <p className="tabular-nums mt-1.5 text-3xl font-bold tracking-tight text-slate-900">
+                  {overview.liveMatchesCount}
+                </p>
+              </div>
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#0a1628] text-emerald-400">
+                <Radio className="h-5 w-5" />
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+
+        <section>
+          <h2 className="mb-3 text-sm font-semibold text-slate-900">Quick Links</h2>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {PLAYER_QUICK_LINKS.map((action) => {
+              const Icon = action.icon;
+              return (
+                <Link
+                  key={action.href}
+                  href={action.href}
+                  className="group flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition-colors hover:border-emerald-300 hover:bg-emerald-50/40"
+                >
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 transition-colors group-hover:bg-emerald-600 group-hover:text-white">
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-slate-900">{action.label}</p>
+                    <p className="truncate text-xs text-slate-500">{action.description}</p>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   const summaryCards = [
     {
@@ -78,8 +177,6 @@ export default async function DashboardPage({
       icon: Radio,
     },
   ];
-
-  const isSuperAdmin = Boolean(currentUser?.isSuperAdmin);
 
   return (
     <>
@@ -121,7 +218,7 @@ export default async function DashboardPage({
       <section className="mt-6">
         <h2 className="mb-3 text-sm font-semibold text-slate-900">Quick Actions</h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {QUICK_ACTIONS.map((action) => {
+          {ADMIN_QUICK_ACTIONS.map((action) => {
             const Icon = action.icon;
             return (
               <Link

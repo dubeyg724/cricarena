@@ -40,7 +40,7 @@ import type { AccountStatus, ActionResult } from "@/domain/types/database";
 import { getErrorMessage } from "@/lib/utils";
 
 const ALLOWED_AVATAR_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_AVATAR_BYTES = 100 * 1024; // 100 KB
 
 function statusBlockedMessage(status: AccountStatus): string {
   if (status === "pending_approval") {
@@ -172,7 +172,7 @@ export async function signUpAction(
       return { success: false, error: "Profile photograph must be JPEG, PNG, or WebP." };
     }
     if (avatarFile.size > MAX_AVATAR_BYTES) {
-      return { success: false, error: "Profile photograph must be 2 MB or smaller." };
+      return { success: false, error: "Profile photograph must be 100 KB or smaller." };
     }
   }
 
@@ -306,8 +306,42 @@ export async function forgotPasswordAction(input: unknown): Promise<ActionResult
   return { success: true };
 }
 
-export async function updateProfileAction(input: unknown): Promise<ActionResult> {
-  const parsed = updateProfileSchema.safeParse(input);
+export async function updateProfileAction(
+  input: FormData | unknown
+): Promise<ActionResult<{ avatarUrl?: string | null }>> {
+  let rawFields: Record<string, unknown>;
+  let avatarFile: File | null = null;
+
+  if (input instanceof FormData) {
+    rawFields = {
+      fullName: String(input.get("fullName") ?? ""),
+      displayName: String(input.get("displayName") ?? ""),
+      phone: String(input.get("phone") ?? ""),
+      city: String(input.get("city") ?? ""),
+      state: String(input.get("state") ?? ""),
+      country: String(input.get("country") ?? "India"),
+      bio: String(input.get("bio") ?? ""),
+    };
+    const fileCandidate = input.get("avatarFile");
+    if (fileCandidate instanceof File && fileCandidate.size > 0) {
+      avatarFile = fileCandidate;
+    }
+  } else if (input && typeof input === "object") {
+    rawFields = input as Record<string, unknown>;
+  } else {
+    return { success: false, error: "Invalid profile data." };
+  }
+
+  if (avatarFile) {
+    if (!ALLOWED_AVATAR_TYPES.has(avatarFile.type)) {
+      return { success: false, error: "Profile photograph must be JPEG, PNG, or WebP." };
+    }
+    if (avatarFile.size > MAX_AVATAR_BYTES) {
+      return { success: false, error: "Profile photograph must be 100 KB or smaller." };
+    }
+  }
+
+  const parsed = updateProfileSchema.safeParse(rawFields);
   if (!parsed.success) {
     return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid profile data." };
   }
@@ -321,18 +355,66 @@ export async function updateProfileAction(input: unknown): Promise<ActionResult>
   }
 
   const userId = userRes.user.id;
+  let uploadedAvatarUrl: string | undefined;
 
-  const { error: profileErr } = await supabase
-    .from("user_profiles")
-    .upsert({
-      user_id: userId,
-      full_name: parsed.data.fullName,
-      display_name: parsed.data.displayName || null,
-      city: parsed.data.city || null,
-      state: parsed.data.state || null,
-      country: parsed.data.country || "India",
-      bio: parsed.data.bio || null,
-    });
+  if (avatarFile) {
+    let adminSupabase;
+    try {
+      adminSupabase = createAdminSupabaseClient();
+    } catch (err) {
+      return { success: false, error: getErrorMessage(err) };
+    }
+    const ext =
+      avatarFile.type === "image/png"
+        ? "png"
+        : avatarFile.type === "image/webp"
+          ? "webp"
+          : "jpg";
+    const filePath = `${userId}/avatar.${ext}`;
+    const bytes = new Uint8Array(await avatarFile.arrayBuffer());
+    const { error: uploadErr } = await adminSupabase.storage
+      .from("player-avatars")
+      .upload(filePath, bytes, {
+        contentType: avatarFile.type,
+        upsert: true,
+      });
+
+    if (uploadErr) {
+      return { success: false, error: `Photo upload failed: ${uploadErr.message}` };
+    }
+
+    const { data: pub } = adminSupabase.storage.from("player-avatars").getPublicUrl(filePath);
+    if (pub?.publicUrl) {
+      // Cache-bust URL so the newly uploaded photo renders immediately
+      uploadedAvatarUrl = `${pub.publicUrl}?v=${Date.now()}`;
+      const { data: linkedPlayer } = await adminSupabase
+        .from("players")
+        .select("id")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (linkedPlayer?.id) {
+        await adminSupabase
+          .from("player_profiles")
+          .update({ avatar_url: uploadedAvatarUrl })
+          .eq("player_id", linkedPlayer.id);
+      }
+    }
+  }
+
+  const profilePatch: Record<string, unknown> = {
+    user_id: userId,
+    full_name: parsed.data.fullName,
+    display_name: parsed.data.displayName || null,
+    city: parsed.data.city || null,
+    state: parsed.data.state || null,
+    country: parsed.data.country || "India",
+    bio: parsed.data.bio || null,
+  };
+  if (uploadedAvatarUrl) {
+    profilePatch.avatar_url = uploadedAvatarUrl;
+  }
+
+  const { error: profileErr } = await supabase.from("user_profiles").upsert(profilePatch);
 
   if (profileErr) return { success: false, error: profileErr.message };
 
@@ -352,7 +434,7 @@ export async function updateProfileAction(input: unknown): Promise<ActionResult>
 
   revalidatePath("/profile");
   revalidatePath("/", "layout");
-  return { success: true };
+  return { success: true, data: { avatarUrl: uploadedAvatarUrl } };
 }
 
 export async function assignGlobalRoleAction(input: unknown): Promise<ActionResult> {

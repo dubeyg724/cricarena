@@ -14,6 +14,7 @@ import { formatDateTime } from "@/lib/utils";
 interface NotificationBellProps {
   userId: string;
   isConnected: boolean;
+  isSuperAdmin?: boolean;
   initialNotifications: NotificationItem[];
   initialUnreadCount: number;
 }
@@ -21,6 +22,7 @@ interface NotificationBellProps {
 export function NotificationBell({
   userId,
   isConnected,
+  isSuperAdmin = false,
   initialNotifications,
   initialUnreadCount,
 }: NotificationBellProps) {
@@ -130,7 +132,7 @@ export function NotificationBell({
       await markNotificationReadAction(item.id);
     }
     if (item.entityType === "account_request") {
-      router.push("/players?tab=requests");
+      router.push(isSuperAdmin ? "/players?tab=requests" : "/profile");
     }
   };
 
