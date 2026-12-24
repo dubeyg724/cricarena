@@ -212,6 +212,7 @@ function getVisibleNavKeys(
   if (roleSet.has("player")) {
     keys.add("dashboard");
     keys.add("tournaments");
+    keys.add("auction");
     keys.add("matches");
     keys.add("statistics");
   }

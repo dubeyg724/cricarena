@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -179,17 +180,21 @@ export function AuctionConfigWorkspace({
       {/* Live Room Launch Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-[#0a1628] px-5 py-3.5 text-xs text-slate-200">
         <div>
-          <span className="font-semibold text-emerald-400">Live Auction Engine Ready:</span>{" "}
-          Configure rules and approved player pools below, or launch the real-time bidding room.
+          <span className="font-semibold text-emerald-400">
+            {isTournamentAdmin ? "Live Auction Engine Ready:" : "Live Auction:"}
+          </span>{" "}
+          {isTournamentAdmin
+            ? "Configure rules and approved player pools below, or launch the real-time bidding room."
+            : "Watch live bidding, team purses, and player results in real time."}
         </div>
         {activeSession ? (
-          <a
+          <Link
             href={`/auctions/${activeSession.id}`}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 text-xs font-bold text-[#060e1a] transition-colors hover:bg-emerald-400"
           >
             <Gavel className="h-3.5 w-3.5" />
-            Enter Live Auction Room
-          </a>
+            {isTournamentAdmin ? "Enter Live Auction Room" : "Watch Live Auction"}
+          </Link>
         ) : null}
       </div>
 
@@ -281,8 +286,9 @@ export function AuctionConfigWorkspace({
         />
       ) : (
         <>
-          {/* Auction Configuration Form */}
-          <Card>
+          {/* Auction Configuration Form (Admin only) */}
+          {isTournamentAdmin ? (
+            <Card>
             <CardHeader>
               <CardTitle>
                 {creatingNew ? "Create Independent Auction Session" : `Configure: ${activeSession?.name}`}
@@ -376,6 +382,13 @@ export function AuctionConfigWorkspace({
               </form>
             </CardContent>
           </Card>
+          ) : !activeSession ? (
+            <EmptyState
+              icon={Gavel}
+              title="No auction session scheduled yet"
+              description="Check back once the organizer creates an auction session for this tournament."
+            />
+          ) : null}
 
           {/* Auction Player Pool (Approved Registrations Only) */}
           {activeSession && !creatingNew ? (

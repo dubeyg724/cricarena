@@ -8,7 +8,6 @@ import {
   Gavel,
   Radio,
   Trophy,
-  User,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -56,6 +55,12 @@ const PLAYER_QUICK_LINKS = [
     icon: Trophy,
   },
   {
+    href: "/auctions",
+    label: "Live Auction",
+    description: "Watch bidding and auction results",
+    icon: Gavel,
+  },
+  {
     href: "/matches",
     label: "Matches",
     description: "View fixtures and live scorecards",
@@ -66,12 +71,6 @@ const PLAYER_QUICK_LINKS = [
     label: "Statistics",
     description: "Leaderboards and points tables",
     icon: BarChart3,
-  },
-  {
-    href: "/profile",
-    label: "My Profile",
-    description: "Update details and upload photo",
-    icon: User,
   },
 ] as const;
 
