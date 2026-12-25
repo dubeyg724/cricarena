@@ -880,6 +880,36 @@ export function MatchScorerTab({
         </div>
       ) : null}
 
+      {/* Inline Sync Error / Stuck Queue Banner */}
+      {(() => {
+        const firstErrorItem = unackedForMatch.find((r) => r.last_error);
+        if (!firstErrorItem && failedCount === 0) return null;
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+            <span className="inline-flex min-w-0 items-start gap-1.5 font-medium">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <span className="min-w-0 break-words">
+                <strong>Not synced yet ({unackedForMatch.length} queued):</strong>{" "}
+                {firstErrorItem?.last_error ?? "Tap Sync Now to send to viewers."}
+              </span>
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button size="sm" variant="outline" onClick={() => setSyncSheetOpen(true)}>
+                Details
+              </Button>
+              <Button
+                size="sm"
+                disabled={!isOnline || isSyncing}
+                onClick={() => void onRetryAll()}
+              >
+                {isSyncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                Sync Now
+              </Button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Inline Feedback Banner */}
       <AnimatePresence>
         {feedback ? (

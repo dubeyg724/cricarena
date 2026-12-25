@@ -369,6 +369,37 @@ export function MatchScorerAndScorecard({ data, canScore }: MatchScorerAndScorec
     };
   }, [matchId, refreshState, kickSync]);
 
+  // Safety refresh for live match viewers (every 5s while tab is visible)
+  // so viewers always stay in sync even if a Realtime event drops or 00019 isn't applied yet.
+  const isLiveMatch =
+    confirmedState.match.status === "live" ||
+    confirmedState.match.status === "super_over" ||
+    confirmedState.match.status === "innings_break";
+
+  React.useEffect(() => {
+    if (canScore || !isLiveMatch) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        void refreshState();
+      }
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [canScore, isLiveMatch, refreshState]);
+
+  // Also ensure active scorer drains any pending deliveries every 4s while online
+  // (catches missed retry timers when mobile browsers throttle background timers)
+  React.useEffect(() => {
+    if (!canScore || !isOnline) return;
+    const hasPending = queue.some((r) => r.sync_status === "PENDING" && !r.permanent_failure);
+    if (!hasPending) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        void kickSync();
+      }
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [canScore, isOnline, queue, kickSync]);
+
   // Instant optimistic enqueue (0ms UI update -> IndexedDB -> non-blocking background sync)
   const enqueueInstantDelivery = React.useCallback(
     async (inningsId: string, payload: LocalDeliveryPayload): Promise<DeliveryQueueRecord> => {

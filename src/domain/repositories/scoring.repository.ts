@@ -810,8 +810,38 @@ export async function recordDeliveryV2(input: {
   if (input.deviceId) payload.p_device_id = input.deviceId;
 
   const { data, error } = await supabase.rpc("record_delivery_v2", payload);
-  if (error) throw new Error(error.message);
-  return data;
+  if (!error) return data;
+
+  // Graceful fallback if migration 00019 (14-arg idempotent record_delivery_v2)
+  // has not been applied to production Supabase yet.
+  const isMissingNewParams =
+    (input.clientEventId || input.deviceId) &&
+    (error.message.includes("record_delivery_v2") &&
+      (error.message.includes("schema cache") ||
+        error.message.includes("p_client_event_id") ||
+        error.message.includes("p_device_id")));
+
+  if (isMissingNewParams) {
+    const legacyPayload = {
+      p_match_innings_id: input.matchInningsId,
+      p_bowler_id: input.bowlerId,
+      p_striker_id: input.strikerId,
+      p_non_striker_id: input.nonStrikerId,
+      p_runs_off_bat: input.runsOffBat,
+      p_extras: input.extras,
+      p_dismissal_type: input.dismissalType ?? null,
+      p_dismissed_player_id: input.dismissedPlayerId ?? null,
+      p_fielder_id: input.fielderId ?? null,
+      p_assist_fielder_id: input.assistFielderId ?? null,
+      p_commentary: input.commentary ?? null,
+      p_is_free_hit: input.isFreeHit ?? false,
+    };
+    const fallback = await supabase.rpc("record_delivery_v2", legacyPayload);
+    if (fallback.error) throw new Error(fallback.error.message);
+    return fallback.data;
+  }
+
+  throw new Error(error.message);
 }
 
 export async function undoLastDelivery(matchInningsId: string, reason?: string) {
