@@ -685,64 +685,99 @@ export function TeamsWorkspace({
           ) : null}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {globalTeams.map((t) => (
-              <Card key={t.id}>
-                <CardContent className="flex items-center justify-between p-4">
-                  <div className="flex items-center gap-3">
-                    {t.logo_url ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={t.logo_url} alt={t.name} className="h-10 w-10 rounded-lg object-cover" />
-                    ) : (
-                      <div
-                        className="flex h-10 w-10 items-center justify-center rounded-lg text-xs font-bold text-white"
-                        style={{ backgroundColor: t.primary_color }}
-                      >
-                        {t.short_code}
-                      </div>
-                    )}
-                    <div>
-                      <p className="text-sm font-bold text-slate-900">{t.name}</p>
-                      <p className="text-[11px] text-slate-500">
-                        {t.short_code} · {t.home_city ?? "TBD"}
-                      </p>
-                    </div>
-                  </div>
-
-                  {isSuperAdmin ? (
-                    <div className="flex items-center gap-1">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setEditingTeamId(t.id);
-                          setTeamForm({
-                            name: t.name,
-                            shortCode: t.short_code,
-                            logoUrl: t.logo_url ?? "",
-                            primaryColor: t.primary_color,
-                            secondaryColor: t.secondary_color,
-                            homeCity: t.home_city ?? "",
-                            ownerName: t.owner_name ?? "",
-                          });
-                        }}
-                      >
-                        Edit
-                      </Button>
+            {globalTeams.map((t) => {
+              const isEnrolled = registeredTeamIds.has(t.id);
+              const handleOpenTeam = () => {
+                if (!isEnrolled && isTournamentAdmin && selectedTournamentId) {
+                  setRegForm((prev) => ({ ...prev, teamId: t.id }));
+                }
+                setTab("squads");
+              };
+              return (
+                <Card key={t.id} className="transition-shadow hover:shadow-md">
+                  <CardContent className="space-y-3 p-4">
+                    <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
-                        aria-label={`Delete ${t.name}`}
-                        onClick={() =>
-                          run(`del-${t.id}`, () => deleteTeamAction(t.id), `Deleted ${t.name}.`)
-                        }
-                        className="rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        onClick={handleOpenTeam}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        {t.logo_url ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={t.logo_url} alt={t.name} className="h-10 w-10 shrink-0 rounded-lg object-cover" />
+                        ) : (
+                          <div
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white"
+                            style={{ backgroundColor: t.primary_color }}
+                          >
+                            {t.short_code}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold text-slate-900">{t.name}</p>
+                          <p className="truncate text-[11px] text-slate-500">
+                            {t.short_code} · {t.home_city ?? "TBD"}
+                          </p>
+                        </div>
                       </button>
+
+                      {isSuperAdmin ? (
+                        <div className="flex shrink-0 items-center gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setEditingTeamId(t.id);
+                              setTeamForm({
+                                name: t.name,
+                                shortCode: t.short_code,
+                                logoUrl: t.logo_url ?? "",
+                                primaryColor: t.primary_color,
+                                secondaryColor: t.secondary_color,
+                                homeCity: t.home_city ?? "",
+                                ownerName: t.owner_name ?? "",
+                              });
+                            }}
+                          >
+                            Edit
+                          </Button>
+                          <button
+                            type="button"
+                            aria-label={`Delete ${t.name}`}
+                            onClick={() =>
+                              run(`del-${t.id}`, () => deleteTeamAction(t.id), `Deleted ${t.name}.`)
+                            }
+                            className="rounded p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
-                  ) : null}
-                </CardContent>
-              </Card>
-            ))}
+
+                    {selectedTournamentId ? (
+                      <div className="flex items-center justify-between border-t border-slate-100 pt-2.5">
+                        {isEnrolled ? (
+                          <Badge variant="success">Registered in Tournament</Badge>
+                        ) : (
+                          <span className="text-[11px] text-slate-500">Not enrolled yet</span>
+                        )}
+                        {isEnrolled ? (
+                          <Button size="sm" variant="outline" onClick={handleOpenTeam}>
+                            Open Squad
+                          </Button>
+                        ) : isTournamentAdmin ? (
+                          <Button size="sm" onClick={handleOpenTeam}>
+                            <Plus className="h-3.5 w-3.5" />
+                            Register
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </CardContent>
+                </Card>
+              );
+            })}
           </div>
         </div>
       ) : null}

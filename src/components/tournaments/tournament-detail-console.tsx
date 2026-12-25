@@ -328,9 +328,17 @@ export function TournamentDetailConsole({
           })}
         </div>
 
-        <Badge variant={tournament.status === "registration_open" || tournament.status === "live" ? "live" : "navy"}>
-          {tournament.status.replaceAll("_", " ")}
-        </Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={`/teams?tournament=${tournament.id}`}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-50"
+          >
+            Manage Teams →
+          </Link>
+          <Badge variant={tournament.status === "registration_open" || tournament.status === "live" ? "live" : "navy"}>
+            {tournament.status.replaceAll("_", " ")}
+          </Badge>
+        </div>
       </div>
 
       {feedback ? (
