@@ -56,7 +56,12 @@ export async function listGlobalTeams(): Promise<Team[]> {
   const supabase = await createServerSupabaseClient();
   if (!supabase) return [];
 
-  const { data, error } = await supabase.from("teams").select("*").order("name", { ascending: true });
+  const { data, error } = await supabase
+    .from("teams")
+    .select(
+      "id, name, short_code, slug, logo_url, primary_color, secondary_color, home_city, owner_name"
+    )
+    .order("name", { ascending: true });
   if (error) return [];
   return (data ?? []) as Team[];
 }
@@ -268,7 +273,9 @@ export async function listPurseLedger(tournamentId: string): Promise<PurseLedger
 
   const { data, error } = await supabase
     .from("purse_transactions")
-    .select("*, tournament_teams(teams(name))")
+    .select(
+      "id, tournament_id, tournament_team_id, transaction_type, amount_delta_paise, balance_after_paise, reference_note, created_at, tournament_teams(teams(name))"
+    )
     .eq("tournament_id", tournamentId)
     .order("created_at", { ascending: false })
     .limit(50);

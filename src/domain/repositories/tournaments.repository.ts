@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import type {
   RegistrationStatus,
@@ -24,19 +25,19 @@ export interface RegistrationRowWithDetails extends TournamentRegistration {
   reviewed_at?: string | null;
 }
 
-export async function listSeasons(): Promise<Season[]> {
+export const listSeasons = cache(async (): Promise<Season[]> => {
   const supabase = await createServerSupabaseClient();
   if (!supabase) return [];
 
   const { data, error } = await supabase
     .from("seasons")
-    .select("*")
+    .select("id, name, slug, year, start_date, end_date, is_active")
     .order("year", { ascending: false })
     .order("created_at", { ascending: false });
 
   if (error) return [];
   return (data ?? []) as Season[];
-}
+});
 
 export async function createSeason(input: {
   name: string;
@@ -70,7 +71,7 @@ export async function createSeason(input: {
   return data as Season;
 }
 
-export async function listTournaments(status?: TournamentStatus): Promise<Tournament[]> {
+export const listTournaments = cache(async (status?: TournamentStatus): Promise<Tournament[]> => {
   const supabase = await createServerSupabaseClient();
   if (!supabase) return [];
 
@@ -88,9 +89,9 @@ export async function listTournaments(status?: TournamentStatus): Promise<Tourna
   const { data, error } = await query;
   if (error) throw new Error(error.message);
   return (data ?? []) as Tournament[];
-}
+});
 
-export async function listOpenTournaments(): Promise<Tournament[]> {
+export const listOpenTournaments = cache(async (): Promise<Tournament[]> => {
   const supabase = await createServerSupabaseClient();
   if (!supabase) return [];
 
@@ -104,7 +105,7 @@ export async function listOpenTournaments(): Promise<Tournament[]> {
 
   if (error) return [];
   return (data ?? []) as Tournament[];
-}
+});
 
 export async function getTournamentWithSettings(
   id: string
@@ -113,8 +114,20 @@ export async function getTournamentWithSettings(
   if (!supabase) return null;
 
   const [tRes, sRes] = await Promise.all([
-    supabase.from("tournaments").select("*").eq("id", id).maybeSingle(),
-    supabase.from("tournament_settings").select("*").eq("tournament_id", id).maybeSingle(),
+    supabase
+      .from("tournaments")
+      .select(
+        "id, season_id, name, short_name, slug, season_label, format, overs_per_innings, status, city, venue_summary, banner_url, logo_url, description, currency_code, start_date, end_date, registration_opens_at, registration_closes_at, is_published, created_at"
+      )
+      .eq("id", id)
+      .maybeSingle(),
+    supabase
+      .from("tournament_settings")
+      .select(
+        "tournament_id, default_initial_purse_paise, default_base_price_paise, default_bid_increment_paise, min_squad_size, max_squad_size, max_overseas_players, allow_self_registration, require_registration_approval, super_over_enabled, balls_per_over, points_for_win, points_for_tie, points_for_no_result, points_for_loss"
+      )
+      .eq("tournament_id", id)
+      .maybeSingle(),
   ]);
 
   if (tRes.error || !tRes.data) return null;

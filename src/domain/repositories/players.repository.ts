@@ -42,9 +42,14 @@ export interface PlayerCareerSnapshot {
   run_outs: number;
 }
 
-export async function listPlayers(limit = 100): Promise<PlayerDirectoryEntry[]> {
+export async function listPlayers(
+  limit = 100,
+  options?: { includeTournamentCount?: boolean }
+): Promise<PlayerDirectoryEntry[]> {
   const supabase = await createServerSupabaseClient();
   if (!supabase) return [];
+
+  const includeTournamentCount = options?.includeTournamentCount ?? true;
 
   const playersRes = await supabase
     .from("players")
@@ -66,10 +71,12 @@ export async function listPlayers(limit = 100): Promise<PlayerDirectoryEntry[]> 
         "player_id, avatar_url, jersey_number, specialization, batting_style, bowling_style, city, state, country, is_overseas, default_base_price_paise"
       )
       .in("player_id", playerIds),
-    supabase
-      .from("tournament_registrations")
-      .select("player_id")
-      .in("player_id", playerIds),
+    includeTournamentCount
+      ? supabase
+          .from("tournament_registrations")
+          .select("player_id")
+          .in("player_id", playerIds)
+      : Promise.resolve({ data: [] as Array<{ player_id: string }> }),
   ]);
 
   const profileMap = new Map<string, PlayerProfile>();
@@ -113,34 +120,22 @@ export async function listPlayersPage(options: {
   const q = (options.search ?? "").trim();
   const spec = options.specialization && options.specialization !== "all" ? options.specialization : null;
 
-  let filteredPlayerIds: string[] | null = null;
-  if (spec) {
-    const specRes = await supabase
-      .from("player_profiles")
-      .select("player_id")
-      .eq("specialization", spec);
-    if (specRes.error) throw new Error(specRes.error.message);
-    filteredPlayerIds = (specRes.data ?? []).map((r) => r.player_id);
-    if (filteredPlayerIds.length === 0) {
-      return { items: [], totalCount: 0, page, pageSize };
-    }
-  }
-
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
+  const baseSelect = spec
+    ? "id, player_code, user_id, primary_email, primary_phone, full_name, date_of_birth, is_active, created_at, player_profiles!inner(player_id, avatar_url, jersey_number, specialization, batting_style, bowling_style, city, state, country, is_overseas, default_base_price_paise)"
+    : "id, player_code, user_id, primary_email, primary_phone, full_name, date_of_birth, is_active, created_at";
+
   let query = supabase
     .from("players")
-    .select(
-      "id, player_code, user_id, primary_email, primary_phone, full_name, date_of_birth, is_active, created_at",
-      { count: "exact" }
-    )
+    .select(baseSelect, { count: "exact" })
     .eq("is_active", true)
     .order("created_at", { ascending: false })
     .range(from, to);
 
-  if (filteredPlayerIds) {
-    query = query.in("id", filteredPlayerIds);
+  if (spec) {
+    query = query.eq("player_profiles.specialization", spec);
   }
   if (q) {
     const safeQ = q.replaceAll(",", " ");
@@ -152,29 +147,56 @@ export async function listPlayersPage(options: {
   const playersRes = await query;
   if (playersRes.error) throw new Error(playersRes.error.message);
 
-  const players = (playersRes.data ?? []) as Player[];
+  const rawRows = (playersRes.data ?? []) as unknown as Array<
+    Player & { player_profiles?: PlayerProfile | PlayerProfile[] | null }
+  >;
   const totalCount = playersRes.count ?? 0;
-  if (players.length === 0) {
+  if (rawRows.length === 0) {
     return { items: [], totalCount, page, pageSize };
+  }
+
+  const players: Player[] = rawRows.map((row) => ({
+    id: row.id,
+    player_code: row.player_code,
+    user_id: row.user_id,
+    primary_email: row.primary_email,
+    primary_phone: row.primary_phone,
+    full_name: row.full_name,
+    date_of_birth: row.date_of_birth,
+    is_active: row.is_active,
+    created_at: row.created_at,
+  }));
+
+  const profileMap = new Map<string, PlayerProfile>();
+  if (spec) {
+    for (const row of rawRows) {
+      const joined = Array.isArray(row.player_profiles)
+        ? row.player_profiles[0]
+        : row.player_profiles;
+      if (joined) profileMap.set(row.id, joined);
+    }
   }
 
   const playerIds = players.map((p) => p.id);
   const [profilesRes, regsRes] = await Promise.all([
-    supabase
-      .from("player_profiles")
-      .select(
-        "player_id, avatar_url, jersey_number, specialization, batting_style, bowling_style, city, state, country, is_overseas, default_base_price_paise"
-      )
-      .in("player_id", playerIds),
+    spec
+      ? Promise.resolve({ data: [] as PlayerProfile[] })
+      : supabase
+          .from("player_profiles")
+          .select(
+            "player_id, avatar_url, jersey_number, specialization, batting_style, bowling_style, city, state, country, is_overseas, default_base_price_paise"
+          )
+          .in("player_id", playerIds),
     supabase
       .from("tournament_registrations")
       .select("player_id")
       .in("player_id", playerIds),
   ]);
 
-  const profileMap = new Map<string, PlayerProfile>();
-  for (const pp of (profilesRes.data ?? []) as PlayerProfile[]) {
-    profileMap.set(pp.player_id, pp);
+  if (!spec) {
+    for (const pp of (profilesRes.data ?? []) as PlayerProfile[]) {
+      profileMap.set(pp.player_id, pp);
+    }
   }
 
   const countMap = new Map<string, number>();
@@ -203,7 +225,9 @@ export async function getPlayerByUserId(userId: string): Promise<{
 
   const { data: player, error } = await supabase
     .from("players")
-    .select("*")
+    .select(
+      "id, player_code, user_id, primary_email, primary_phone, full_name, date_of_birth, is_active, created_at"
+    )
     .eq("user_id", userId)
     .maybeSingle();
 
@@ -211,7 +235,9 @@ export async function getPlayerByUserId(userId: string): Promise<{
 
   const { data: profile } = await supabase
     .from("player_profiles")
-    .select("*")
+    .select(
+      "player_id, avatar_url, jersey_number, specialization, batting_style, bowling_style, city, state, country, is_overseas, default_base_price_paise"
+    )
     .eq("player_id", player.id)
     .maybeSingle();
 
@@ -228,18 +254,38 @@ export async function getPlayerFullDetails(playerId: string): Promise<{
   if (!supabase) return null;
 
   const [playerRes, profileRes, regsRes, membersRes, careerRes] = await Promise.all([
-    supabase.from("players").select("*").eq("id", playerId).maybeSingle(),
-    supabase.from("player_profiles").select("*").eq("player_id", playerId).maybeSingle(),
+    supabase
+      .from("players")
+      .select(
+        "id, player_code, user_id, primary_email, primary_phone, full_name, date_of_birth, is_active, created_at"
+      )
+      .eq("id", playerId)
+      .maybeSingle(),
+    supabase
+      .from("player_profiles")
+      .select(
+        "player_id, avatar_url, jersey_number, specialization, batting_style, bowling_style, city, state, country, is_overseas, default_base_price_paise"
+      )
+      .eq("player_id", playerId)
+      .maybeSingle(),
     supabase
       .from("tournament_registrations")
-      .select("*, tournaments(id, name, season_label)")
+      .select(
+        "id, tournament_id, status, source, requested_base_price_paise, approved_base_price_paise, rejection_reason, created_at, tournaments(id, name, season_label)"
+      )
       .eq("player_id", playerId)
       .order("created_at", { ascending: false }),
     supabase
       .from("team_members")
       .select("tournament_id, tournament_teams(teams(name))")
       .eq("player_id", playerId),
-    supabase.from("player_career_stats").select("*").eq("player_id", playerId).maybeSingle(),
+    supabase
+      .from("player_career_stats")
+      .select(
+        "tournaments_played, matches_played, runs_scored, batting_average, batting_strike_rate, wickets, bowling_economy, catches, stumpings, run_outs"
+      )
+      .eq("player_id", playerId)
+      .maybeSingle(),
   ]);
 
   if (playerRes.error || !playerRes.data) return null;
@@ -304,12 +350,14 @@ export async function createCentralPlayer(input: {
   bio?: string;
   defaultBasePricePaise: number;
   userId?: string | null;
+  actorUserId?: string;
 }): Promise<Player> {
   const supabase = await createServerSupabaseClient();
   if (!supabase) throw new Error("Supabase is not configured.");
 
-  const { data: userRes } = await supabase.auth.getUser();
-  if (!userRes.user) throw new Error("Authentication required.");
+  const resolvedActorId =
+    input.actorUserId ?? (await supabase.auth.getUser()).data.user?.id;
+  if (!resolvedActorId) throw new Error("Authentication required.");
 
   const { data: player, error: pErr } = await supabase
     .from("players")
@@ -320,9 +368,11 @@ export async function createCentralPlayer(input: {
       primary_email: input.primaryEmail || null,
       primary_phone: input.primaryPhone || null,
       date_of_birth: input.dateOfBirth || null,
-      created_by: userRes.user.id,
+      created_by: resolvedActorId,
     })
-    .select("*")
+    .select(
+      "id, player_code, user_id, primary_email, primary_phone, full_name, date_of_birth, is_active, created_at"
+    )
     .single();
 
   if (pErr) throw new Error(pErr.message);

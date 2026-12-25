@@ -59,19 +59,25 @@ export async function listAuctionSessionsWithConfig(
 
   let query = supabase
     .from("auction_sessions")
-    .select("*, tournaments(name), auction_settings(*)")
+    .select(
+      "id, tournament_id, name, description, status, scheduled_start_at, tournaments(name), auction_settings(initial_purse_paise, fixed_bid_increment_paise, min_squad_size, max_squad_size, timer_seconds, anti_snipe_extend_seconds, participating_team_ids)"
+    )
     .order("created_at", { ascending: false });
 
   if (tournamentId) {
     query = query.eq("tournament_id", tournamentId);
   }
 
-  const [sessRes, poolRes] = await Promise.all([
-    query,
-    supabase.from("auction_players").select("auction_session_id"),
-  ]);
+  const sessRes = await query;
+  if (sessRes.error || !sessRes.data || sessRes.data.length === 0) return [];
 
-  if (sessRes.error) return [];
+  const sessionIds = (sessRes.data as Array<{ id: string }>).map((s) => s.id);
+  const poolQuery = supabase
+    .from("auction_players")
+    .select("auction_session_id");
+  const poolRes = tournamentId
+    ? await poolQuery.eq("tournament_id", tournamentId)
+    : await poolQuery.in("auction_session_id", sessionIds);
 
   const counts = new Map<string, number>();
   for (const r of (poolRes.data ?? []) as Array<{ auction_session_id: string }>) {
@@ -126,21 +132,37 @@ export async function getAuctionPoolAndEligible(
   const supabase = await createServerSupabaseClient();
   if (!supabase) return { pool: [], eligible: [] };
 
-  const [poolRes, regRes, profilesRes] = await Promise.all([
+  const [poolRes, regRes] = await Promise.all([
     supabase
       .from("auction_players")
-      .select("*, players(id, player_code, full_name)")
+      .select(
+        "id, auction_session_id, tournament_id, player_id, registration_id, lot_number, set_name, base_price_paise, status, players(id, player_code, full_name)"
+      )
       .eq("auction_session_id", sessionId)
       .order("lot_number", { ascending: true }),
     supabase
       .from("tournament_registrations")
-      .select("*, players(id, player_code, full_name)")
+      .select(
+        "id, player_id, requested_base_price_paise, approved_base_price_paise, players(id, player_code, full_name)"
+      )
       .eq("tournament_id", tournamentId)
       .eq("status", "approved"),
-    supabase
-      .from("player_profiles")
-      .select("player_id, avatar_url, specialization, batting_style, bowling_style, city"),
   ]);
+
+  const relevantPlayerIds = Array.from(
+    new Set([
+      ...((poolRes.data ?? []) as Array<{ player_id: string }>).map((p) => p.player_id),
+      ...((regRes.data ?? []) as Array<{ player_id: string }>).map((r) => r.player_id),
+    ])
+  );
+
+  const profilesRes =
+    relevantPlayerIds.length > 0
+      ? await supabase
+          .from("player_profiles")
+          .select("player_id, avatar_url, specialization, batting_style, bowling_style, city")
+          .in("player_id", relevantPlayerIds)
+      : { data: [] };
 
   const profMap = new Map<
     string,

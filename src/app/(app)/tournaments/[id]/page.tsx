@@ -23,7 +23,7 @@ export default async function TournamentDetailPage({
     getCurrentUserContext(),
     listSeasons(),
     listTournamentRegistrations(id),
-    listPlayers(200),
+    listPlayers(200, { includeTournamentCount: false }),
   ]);
 
   if (!data) {

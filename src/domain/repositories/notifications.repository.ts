@@ -12,17 +12,20 @@ export interface NotificationItem {
   createdAt: string;
 }
 
-export async function listMyNotifications(limit = 20): Promise<NotificationItem[]> {
+export async function listMyNotifications(
+  limit = 20,
+  userId?: string
+): Promise<NotificationItem[]> {
   const supabase = await createServerSupabaseClient();
   if (!supabase) return [];
 
-  const { data: userRes } = await supabase.auth.getUser();
-  if (!userRes.user) return [];
+  const resolvedUserId = userId ?? (await supabase.auth.getUser()).data.user?.id;
+  if (!resolvedUserId) return [];
 
   const { data, error } = await supabase
     .from("notifications")
     .select("id, type, title, message, entity_type, entity_id, is_read, created_at")
-    .eq("recipient_user_id", userRes.user.id)
+    .eq("recipient_user_id", resolvedUserId)
     .order("created_at", { ascending: false })
     .limit(limit);
 
@@ -40,17 +43,17 @@ export async function listMyNotifications(limit = 20): Promise<NotificationItem[
   }));
 }
 
-export async function getUnreadNotificationCount(): Promise<number> {
+export async function getUnreadNotificationCount(userId?: string): Promise<number> {
   const supabase = await createServerSupabaseClient();
   if (!supabase) return 0;
 
-  const { data: userRes } = await supabase.auth.getUser();
-  if (!userRes.user) return 0;
+  const resolvedUserId = userId ?? (await supabase.auth.getUser()).data.user?.id;
+  if (!resolvedUserId) return 0;
 
   const { count, error } = await supabase
     .from("notifications")
     .select("id", { count: "exact", head: true })
-    .eq("recipient_user_id", userRes.user.id)
+    .eq("recipient_user_id", resolvedUserId)
     .eq("is_read", false);
 
   if (error) return 0;

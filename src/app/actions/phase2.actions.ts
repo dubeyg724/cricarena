@@ -192,8 +192,10 @@ export interface BulkCreatePlayersResult {
 export async function bulkCreatePlayersAction(
   input: unknown
 ): Promise<ActionResult<BulkCreatePlayersResult>> {
+  let actorId: string;
   try {
-    await assertSuperAdminAction();
+    const actor = await assertSuperAdminAction();
+    actorId = actor.id;
   } catch (error) {
     return { success: false, error: getErrorMessage(error) };
   }
@@ -208,30 +210,40 @@ export async function bulkCreatePlayersAction(
 
   const created: Array<{ fullName: string; playerCode: string }> = [];
   const errors: Array<{ row: number; fullName: string; reason: string }> = [];
+  const BATCH_SIZE = 5;
 
-  for (let i = 0; i < parsed.data.rows.length; i += 1) {
-    const row = parsed.data.rows[i]!;
-    const rowNum = i + 1;
-    try {
-      const player = await createCentralPlayer({
-        fullName: row.fullName,
-        primaryPhone: normalizePhoneNumber(row.primaryPhone) ?? undefined,
-        primaryEmail: normalizeOptionalEmail(row.primaryEmail) ?? undefined,
-        specialization: row.specialization,
-        battingStyle: row.battingStyle,
-        bowlingStyle: row.bowlingStyle,
-        city: row.city || undefined,
-        country: "India",
-        defaultBasePricePaise: row.defaultBasePricePaise,
-      });
-      created.push({ fullName: player.full_name, playerCode: player.player_code });
-    } catch (error) {
-      errors.push({
-        row: rowNum,
-        fullName: row.fullName,
-        reason: friendlyDbError(error),
-      });
-    }
+  for (let start = 0; start < parsed.data.rows.length; start += BATCH_SIZE) {
+    const batch = parsed.data.rows.slice(start, start + BATCH_SIZE);
+    const settled = await Promise.allSettled(
+      batch.map((row) =>
+        createCentralPlayer({
+          fullName: row.fullName,
+          primaryPhone: normalizePhoneNumber(row.primaryPhone) ?? undefined,
+          primaryEmail: normalizeOptionalEmail(row.primaryEmail) ?? undefined,
+          specialization: row.specialization,
+          battingStyle: row.battingStyle,
+          bowlingStyle: row.bowlingStyle,
+          city: row.city || undefined,
+          country: "India",
+          defaultBasePricePaise: row.defaultBasePricePaise,
+          actorUserId: actorId,
+        })
+      )
+    );
+
+    settled.forEach((result, offset) => {
+      const row = batch[offset]!;
+      const rowNum = start + offset + 1;
+      if (result.status === "fulfilled") {
+        created.push({ fullName: result.value.full_name, playerCode: result.value.player_code });
+      } else {
+        errors.push({
+          row: rowNum,
+          fullName: row.fullName,
+          reason: friendlyDbError(result.reason),
+        });
+      }
+    });
   }
 
   revalidatePath("/players");
@@ -322,18 +334,30 @@ export async function bulkRegisterPlayersAction(input: unknown): Promise<
 
   let addedCount = 0;
   const errors: Array<{ playerId: string; reason: string }> = [];
+  const BATCH_SIZE = 5;
 
-  for (const playerId of parsed.data.playerIds) {
-    try {
-      await registerPlayerForTournament({
-        tournamentId: parsed.data.tournamentId,
-        playerId,
-        source: "admin",
-      });
-      addedCount += 1;
-    } catch (error) {
-      errors.push({ playerId, reason: friendlyDbError(error) });
-    }
+  for (let start = 0; start < parsed.data.playerIds.length; start += BATCH_SIZE) {
+    const batch = parsed.data.playerIds.slice(start, start + BATCH_SIZE);
+    const settled = await Promise.allSettled(
+      batch.map((playerId) =>
+        registerPlayerForTournament({
+          tournamentId: parsed.data.tournamentId,
+          playerId,
+          source: "admin",
+        })
+      )
+    );
+
+    settled.forEach((result, offset) => {
+      if (result.status === "fulfilled") {
+        addedCount += 1;
+      } else {
+        errors.push({
+          playerId: batch[offset]!,
+          reason: friendlyDbError(result.reason),
+        });
+      }
+    });
   }
 
   revalidatePath(`/tournaments/${parsed.data.tournamentId}`);

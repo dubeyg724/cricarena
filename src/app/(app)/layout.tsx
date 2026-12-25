@@ -19,8 +19,8 @@ export default async function AppGroupLayout({
     isConnected && currentUser
       ? await Promise.all([
           currentUser.isSuperAdmin ? getPendingAccountRequestsCount() : Promise.resolve(0),
-          listMyNotifications(20),
-          getUnreadNotificationCount(),
+          listMyNotifications(20, currentUser.id),
+          getUnreadNotificationCount(currentUser.id),
         ])
       : [0, [], 0];
 

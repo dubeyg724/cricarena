@@ -36,23 +36,30 @@ export async function listManagedUsers(): Promise<ManagedUserRow[]> {
   const supabase = await createServerSupabaseClient();
   if (!supabase) return [];
 
-  const [usersRes, profilesRes, globalRes, tourRolesRes] = await Promise.all([
-    supabase
-      .from("users")
-      .select("id, email, phone, status, created_at")
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("user_profiles")
-      .select("user_id, full_name, display_name, city, state"),
-    supabase.from("user_roles").select("user_id, roles(code)"),
-    supabase
-      .from("tournament_user_roles")
-      .select("id, user_id, tournament_id, roles(code), tournaments(name)"),
-  ]);
+  const usersRes = await supabase
+    .from("users")
+    .select("id, email, phone, status, created_at")
+    .order("created_at", { ascending: false })
+    .limit(500);
 
   if (usersRes.error) {
     throw new Error(usersRes.error.message);
   }
+  const users = usersRes.data ?? [];
+  if (users.length === 0) return [];
+
+  const userIds = users.map((u) => u.id);
+  const [profilesRes, globalRes, tourRolesRes] = await Promise.all([
+    supabase
+      .from("user_profiles")
+      .select("user_id, full_name, display_name, city, state")
+      .in("user_id", userIds),
+    supabase.from("user_roles").select("user_id, roles(code)").in("user_id", userIds),
+    supabase
+      .from("tournament_user_roles")
+      .select("id, user_id, tournament_id, roles(code), tournaments(name)")
+      .in("user_id", userIds),
+  ]);
 
   const profileMap = new Map<
     string,

@@ -183,25 +183,30 @@ export async function getTournamentAnalytics(
     };
   }
 
+  const statCols =
+    "player_id, matches_played, batting_innings, not_outs, runs_scored, balls_faced, highest_score, highest_score_not_out, batting_average, batting_strike_rate, fours, sixes, fifties, hundreds, bowling_innings, legal_balls_bowled, overs_bowled, maidens, runs_conceded, wickets, bowling_average, bowling_economy, bowling_strike_rate, best_bowling_wickets, best_bowling_runs, catches, run_outs, stumpings";
+
   const [tStatsRes, cStatsRes, ptRes, teamsRes, membersRes, historyRes, resultsRes] =
     await Promise.all([
       supabase
         .from("player_tournament_stats")
-        .select("*, players(player_code, full_name)")
+        .select(`${statCols}, players(player_code, full_name)`)
         .eq("tournament_id", tournamentId),
       supabase
         .from("player_career_stats")
-        .select("*, players(player_code, full_name)")
+        .select(`${statCols}, tournaments_played, players(player_code, full_name)`)
         .order("runs_scored", { ascending: false })
         .limit(100),
       supabase
         .from("tournament_points_table")
-        .select("*, tournament_teams(teams(name, short_code))")
+        .select(
+          "position, tournament_team_id, matches_played, won, lost, tied, no_result, points, runs_scored, balls_faced, runs_conceded, balls_bowled, net_run_rate, tournament_teams(teams(name, short_code))"
+        )
         .eq("tournament_id", tournamentId)
         .order("position", { ascending: true }),
       supabase
         .from("tournament_teams")
-        .select("id, initial_purse_paise, spent_purse_paise, remaining_purse_paise, teams(*)")
+        .select("id, initial_purse_paise, spent_purse_paise, remaining_purse_paise, teams(name, short_code)")
         .eq("tournament_id", tournamentId),
       supabase.from("team_members").select("tournament_team_id").eq("tournament_id", tournamentId).eq("is_active", true),
       supabase

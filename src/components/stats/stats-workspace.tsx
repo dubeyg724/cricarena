@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -10,15 +11,11 @@ import {
   Printer,
   Trophy,
 } from "lucide-react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+
+const TopScorersChart = dynamic(
+  () => import("@/components/stats/top-scorers-chart").then((mod) => mod.TopScorersChart),
+  { ssr: false, loading: () => <div className="h-60 w-full animate-pulse rounded-lg bg-slate-100" /> }
+);
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -218,17 +215,7 @@ export function StatsWorkspace({
                 <CardTitle>Top Run Scorers Chart</CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="h-60 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={battingSorted.slice(0, 8)}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                      <XAxis dataKey="fullName" tick={{ fontSize: 11, fill: "#475569" }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#475569" }} />
-                      <Tooltip contentStyle={{ backgroundColor: "#0a1628", color: "#fff", borderRadius: 8 }} />
-                      <Bar dataKey="runsScored" name="Runs" fill="#10b981" radius={[6, 6, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                <TopScorersChart data={battingSorted.slice(0, 8)} />
               </CardContent>
             </Card>
           ) : null}
