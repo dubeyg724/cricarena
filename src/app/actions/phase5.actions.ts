@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import {
   completeMatchSchema,
+  correctDeliverySchema,
   createMatchSchema,
   penaltyRunsSchema,
   recordDeliveryV2Schema,
@@ -10,6 +11,7 @@ import {
   setCreaseSchema,
   undoDeliverySchema,
 } from "@/domain/schemas/phase5";
+import { correctDelivery } from "@/domain/repositories/matches.repository";
 import {
   completeMatch,
   createMatch,
@@ -130,6 +132,28 @@ export async function completeMatchAction(input: unknown): Promise<ActionResult>
     await completeMatch(parsed.data);
     revalidatePath(`/matches/${parsed.data.matchId}`);
     revalidatePath("/matches");
+    revalidatePath("/stats");
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: getErrorMessage(error) };
+  }
+}
+
+export async function correctDeliveryAction(input: unknown): Promise<ActionResult> {
+  const parsed = correctDeliverySchema.safeParse(input);
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid delivery correction." };
+  try {
+    await correctDelivery({
+      deliveryId: parsed.data.deliveryId,
+      reason: parsed.data.reason,
+      runsOffBat: parsed.data.runsOffBat,
+      extraType: parsed.data.extraType ?? null,
+      extraRuns: parsed.data.extraRuns,
+      dismissalType: parsed.data.dismissalType ?? null,
+      dismissedPlayerId: parsed.data.dismissedPlayerId ?? null,
+      fielderId: parsed.data.fielderId ?? null,
+    });
+    revalidatePath(`/matches/${parsed.data.matchId}`);
     revalidatePath("/stats");
     return { success: true };
   } catch (error) {

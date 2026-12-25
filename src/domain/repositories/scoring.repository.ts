@@ -13,8 +13,12 @@ export interface MatchListItem {
   awayTeamId: string;
   homeTeamName: string;
   homeTeamCode: string;
+  homeTeamLogoUrl?: string | null;
+  homeTeamColor?: string | null;
   awayTeamName: string;
   awayTeamCode: string;
+  awayTeamLogoUrl?: string | null;
+  awayTeamColor?: string | null;
   venue: string | null;
   city: string | null;
   scheduledAt: string | null;
@@ -48,6 +52,36 @@ export interface PartnershipDTO {
   balls: number;
 }
 
+export interface DeliveryItemDTO {
+  id: string;
+  sequenceNo: number;
+  overNumber: number;
+  ballInOver: number;
+  isLegal: boolean;
+  isFreeHit: boolean;
+  runsOffBat: number;
+  extrasRuns: number;
+  totalRuns: number;
+  strikerId: string;
+  strikerName: string;
+  nonStrikerId: string;
+  bowlerId: string;
+  bowlerName: string;
+  commentary: string | null;
+  extras: Array<{ type: ExtraType; runs: number }>;
+  extrasSummary: string;
+  isWicket: boolean;
+  dismissalType: string | null;
+  dismissedPlayerId: string | null;
+  dismissedName: string | null;
+  fielderId: string | null;
+  fielderName: string | null;
+  isVoided: boolean;
+  scoreAfterRuns: number;
+  scoreAfterWickets: number;
+  oversAfter: string;
+}
+
 export interface InningsScorecardDTO {
   id: string;
   inningsNumber: number;
@@ -56,7 +90,10 @@ export interface InningsScorecardDTO {
   bowlingTeamId: string;
   battingTeamName: string;
   battingTeamCode: string;
+  battingTeamLogoUrl: string | null;
+  battingTeamColor: string | null;
   bowlingTeamName: string;
+  bowlingTeamCode: string;
   status: string;
   targetRuns: number | null;
   totalRuns: number;
@@ -106,12 +143,19 @@ export interface InningsScorecardDTO {
     dismissalType: string | null;
     isVoided: boolean;
   }>;
+  allDeliveries: DeliveryItemDTO[];
+  lastBallWasNoBall: boolean;
   fallOfWickets: FallOfWicketDTO[];
   partnerships: PartnershipDTO[];
 }
 
 export interface MatchFullScorecard {
   match: MatchListItem & {
+    tournamentName: string;
+    homeTeamLogoUrl: string | null;
+    awayTeamLogoUrl: string | null;
+    homeTeamColor: string | null;
+    awayTeamColor: string | null;
     ballsPerOver: number;
     superOverEnabled: boolean;
     tossWinnerTeamId: string | null;
@@ -135,16 +179,21 @@ export async function listTournamentMatches(tournamentId: string): Promise<Match
       .select("*")
       .eq("tournament_id", tournamentId)
       .order("match_number", { ascending: true }),
-    supabase.from("tournament_teams").select("id, teams(name, short_code)").eq("tournament_id", tournamentId),
+    supabase.from("tournament_teams").select("id, teams(name, short_code, logo_url, primary_color)").eq("tournament_id", tournamentId),
   ]);
 
   if (mRes.error) return [];
 
-  const teamMap = new Map<string, { name: string; code: string }>();
-  for (const tt of (tRes.data ?? []) as Array<{ id: string; teams?: { name?: string; short_code?: string } | null }>) {
+  const teamMap = new Map<string, { name: string; code: string; logoUrl: string | null; color: string | null }>();
+  for (const tt of (tRes.data ?? []) as Array<{
+    id: string;
+    teams?: { name?: string; short_code?: string; logo_url?: string | null; primary_color?: string | null } | null;
+  }>) {
     teamMap.set(tt.id, {
       name: tt.teams?.name ?? "Team",
       code: tt.teams?.short_code ?? "TM",
+      logoUrl: tt.teams?.logo_url ?? null,
+      color: tt.teams?.primary_color ?? null,
     });
   }
 
@@ -177,8 +226,12 @@ export async function listTournamentMatches(tournamentId: string): Promise<Match
     awayTeamId: m.away_team_id,
     homeTeamName: teamMap.get(m.home_team_id)?.name ?? "Home",
     homeTeamCode: teamMap.get(m.home_team_id)?.code ?? "HM",
+    homeTeamLogoUrl: teamMap.get(m.home_team_id)?.logoUrl ?? null,
+    homeTeamColor: teamMap.get(m.home_team_id)?.color ?? null,
     awayTeamName: teamMap.get(m.away_team_id)?.name ?? "Away",
     awayTeamCode: teamMap.get(m.away_team_id)?.code ?? "AW",
+    awayTeamLogoUrl: teamMap.get(m.away_team_id)?.logoUrl ?? null,
+    awayTeamColor: teamMap.get(m.away_team_id)?.color ?? null,
     venue: m.venue,
     city: m.city,
     scheduledAt: m.scheduled_at,
@@ -254,10 +307,10 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
     .maybeSingle();
   if (mErr || !m) return null;
 
-  const [teamsRes, membersRes, innRes, batRes, bowlRes, delRes, eventsRes] = await Promise.all([
+  const [teamsRes, membersRes, innRes, batRes, bowlRes, delRes, eventsRes, tournRes] = await Promise.all([
     supabase
       .from("tournament_teams")
-      .select("id, teams(name, short_code)")
+      .select("id, teams(name, short_code, logo_url, primary_color)")
       .eq("tournament_id", m.tournament_id),
     supabase
       .from("team_members")
@@ -287,7 +340,7 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
     supabase
       .from("deliveries")
       .select(
-        "id, match_innings_id, sequence_no, over_number, ball_in_over, striker_id, non_striker_id, is_legal_delivery, runs_off_bat, extras_runs, total_runs, commentary, is_voided"
+        "id, match_innings_id, sequence_no, over_number, ball_in_over, bowler_id, striker_id, non_striker_id, is_legal_delivery, is_free_hit, runs_off_bat, extras_runs, total_runs, commentary, is_voided"
       )
       .eq("match_id", matchId)
       .order("sequence_no", { ascending: true }),
@@ -297,6 +350,11 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
       .eq("match_id", matchId)
       .order("created_at", { ascending: false })
       .limit(25),
+    supabase
+      .from("tournaments")
+      .select("name")
+      .eq("id", m.tournament_id)
+      .maybeSingle(),
   ]);
 
   const deliveryIds = ((delRes.data ?? []) as Array<{ id: string }>).map((d) => d.id);
@@ -309,16 +367,18 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
             .in("delivery_id", deliveryIds),
           supabase
             .from("delivery_wickets")
-            .select("delivery_id, dismissed_player_id, dismissal_type")
+            .select("delivery_id, dismissed_player_id, dismissal_type, fielder_id")
             .in("delivery_id", deliveryIds),
         ])
       : [{ data: [] }, { data: [] }];
 
-  const teamMap = new Map<string, { name: string; code: string }>();
+  const teamMap = new Map<string, { name: string; code: string; logoUrl: string | null; color: string | null }>();
   for (const tt of (teamsRes.data ?? []) as unknown as Array<{ id: string; teams?: Team | null }>) {
     teamMap.set(tt.id, {
       name: tt.teams?.name ?? "Team",
       code: tt.teams?.short_code ?? "TM",
+      logoUrl: tt.teams?.logo_url ?? null,
+      color: tt.teams?.primary_color ?? null,
     });
   }
 
@@ -342,18 +402,24 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
     else awaySquad.push(opt);
   }
 
-  const extrasByDel = new Map<string, Array<{ type: string; runs: number }>>();
-  for (const ex of (extrasRes.data ?? []) as Array<{ delivery_id: string; extra_type: string; runs: number }>) {
+  const extrasByDel = new Map<string, Array<{ type: ExtraType; runs: number }>>();
+  for (const ex of (extrasRes.data ?? []) as Array<{ delivery_id: string; extra_type: ExtraType; runs: number }>) {
     const list = extrasByDel.get(ex.delivery_id) ?? [];
     list.push({ type: ex.extra_type, runs: ex.runs });
     extrasByDel.set(ex.delivery_id, list);
   }
 
-  const wktByDel = new Map<string, { dismissedPlayerId: string; dismissalType: string }>();
-  for (const w of (wktRes.data ?? []) as Array<{ delivery_id: string; dismissed_player_id: string; dismissal_type: string }>) {
+  const wktByDel = new Map<string, { dismissedPlayerId: string; dismissalType: string; fielderId: string | null }>();
+  for (const w of (wktRes.data ?? []) as Array<{
+    delivery_id: string;
+    dismissed_player_id: string;
+    dismissal_type: string;
+    fielder_id: string | null;
+  }>) {
     wktByDel.set(w.delivery_id, {
       dismissedPlayerId: w.dismissed_player_id,
       dismissalType: w.dismissal_type,
+      fielderId: w.fielder_id ?? null,
     });
   }
 
@@ -385,9 +451,11 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
       sequence_no: number;
       over_number: number;
       ball_in_over: number;
+      bowler_id: string;
       striker_id: string;
       non_striker_id: string;
       is_legal_delivery: boolean;
+      is_free_hit: boolean;
       runs_off_bat: number;
       extras_runs: number;
       total_runs: number;
@@ -395,9 +463,10 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
       is_voided: boolean;
     }>).filter((d) => d.match_innings_id === inn.id);
 
-    // Deterministically derive Fall of Wickets & Partnerships from active deliveries
+    // Deterministically derive Fall of Wickets, Partnerships & running delivery scores from active deliveries
     const fallOfWickets: FallOfWicketDTO[] = [];
     const partnerships: PartnershipDTO[] = [];
+    const allDeliveriesAsc: DeliveryItemDTO[] = [];
     let runningRuns = 0;
     let runningLegalBalls = 0;
     let runningWkts = 0;
@@ -405,40 +474,88 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
     let standBalls = 0;
     let standP1 = "";
     let standP2 = "";
+    let lastActiveWasNoBall = false;
 
     for (const d of innDels) {
-      if (d.is_voided) continue;
-      if (!standP1) {
-        standP1 = playerNameMap.get(d.striker_id) ?? "Batter 1";
-        standP2 = playerNameMap.get(d.non_striker_id) ?? "Batter 2";
-      }
-      runningRuns += d.total_runs;
-      standRuns += d.total_runs;
-      if (d.is_legal_delivery) {
-        runningLegalBalls += 1;
-        standBalls += 1;
-      }
+      const ex = extrasByDel.get(d.id) ?? [];
       const wkt = wktByDel.get(d.id);
-      if (wkt && wkt.dismissalType !== "retired_hurt") {
-        runningWkts += 1;
-        fallOfWickets.push({
-          wicketNumber: runningWkts,
-          runsAtFall: runningRuns,
-          oversDisplay: formatOvers(runningLegalBalls, bpo),
-          dismissedName: playerNameMap.get(wkt.dismissedPlayerId) ?? "Batter",
-        });
-        partnerships.push({
-          wicketLabel: `Wkt ${runningWkts}`,
-          batter1Name: standP1,
-          batter2Name: standP2,
-          runs: standRuns,
-          balls: standBalls,
-        });
-        standRuns = 0;
-        standBalls = 0;
-        standP1 = "";
-        standP2 = "";
+      if (!d.is_voided) {
+        if (!standP1) {
+          standP1 = playerNameMap.get(d.striker_id) ?? "Batter 1";
+          standP2 = playerNameMap.get(d.non_striker_id) ?? "Batter 2";
+        }
+        runningRuns += d.total_runs;
+        standRuns += d.total_runs;
+        if (d.is_legal_delivery) {
+          runningLegalBalls += 1;
+          standBalls += 1;
+        }
+        lastActiveWasNoBall = ex.some((e) => e.type === "no_ball");
+        if (wkt && wkt.dismissalType !== "retired_hurt") {
+          runningWkts += 1;
+          fallOfWickets.push({
+            wicketNumber: runningWkts,
+            runsAtFall: runningRuns,
+            oversDisplay: formatOvers(runningLegalBalls, bpo),
+            dismissedName: playerNameMap.get(wkt.dismissedPlayerId) ?? "Batter",
+          });
+          partnerships.push({
+            wicketLabel: `Wkt ${runningWkts}`,
+            batter1Name: standP1,
+            batter2Name: standP2,
+            runs: standRuns,
+            balls: standBalls,
+          });
+          standRuns = 0;
+          standBalls = 0;
+          standP1 = "";
+          standP2 = "";
+        }
       }
+
+      allDeliveriesAsc.push({
+        id: d.id,
+        sequenceNo: d.sequence_no,
+        overNumber: d.over_number,
+        ballInOver: d.ball_in_over,
+        isLegal: d.is_legal_delivery,
+        isFreeHit: Boolean(d.is_free_hit),
+        runsOffBat: d.runs_off_bat,
+        extrasRuns: d.extras_runs,
+        totalRuns: d.total_runs,
+        strikerId: d.striker_id,
+        strikerName: playerNameMap.get(d.striker_id) ?? "Batter",
+        nonStrikerId: d.non_striker_id,
+        bowlerId: d.bowler_id,
+        bowlerName: playerNameMap.get(d.bowler_id) ?? "Bowler",
+        commentary: d.commentary,
+        extras: ex,
+        extrasSummary: ex
+          .map((e) =>
+            `${e.runs}${
+              e.type === "wide"
+                ? "wd"
+                : e.type === "no_ball"
+                  ? "nb"
+                  : e.type === "leg_bye"
+                    ? "lb"
+                    : e.type === "bye"
+                      ? "b"
+                      : "pen"
+            }`
+          )
+          .join("+"),
+        isWicket: Boolean(wkt),
+        dismissalType: wkt?.dismissalType ?? null,
+        dismissedPlayerId: wkt?.dismissedPlayerId ?? null,
+        dismissedName: wkt ? playerNameMap.get(wkt.dismissedPlayerId) ?? "Batter" : null,
+        fielderId: wkt?.fielderId ?? null,
+        fielderName: wkt?.fielderId ? playerNameMap.get(wkt.fielderId) ?? "Fielder" : null,
+        isVoided: d.is_voided,
+        scoreAfterRuns: runningRuns,
+        scoreAfterWickets: runningWkts,
+        oversAfter: formatOvers(runningLegalBalls, bpo),
+      });
     }
 
     if (standP1 && (standRuns > 0 || standBalls > 0)) {
@@ -451,6 +568,8 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
       });
     }
 
+    const allDeliveries = [...allDeliveriesAsc].reverse();
+
     return {
       id: inn.id,
       inningsNumber: inn.innings_number,
@@ -459,7 +578,10 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
       bowlingTeamId: inn.bowling_team_id,
       battingTeamName: teamMap.get(inn.batting_team_id)?.name ?? "Batting Team",
       battingTeamCode: teamMap.get(inn.batting_team_id)?.code ?? "BAT",
+      battingTeamLogoUrl: teamMap.get(inn.batting_team_id)?.logoUrl ?? null,
+      battingTeamColor: teamMap.get(inn.batting_team_id)?.color ?? null,
       bowlingTeamName: teamMap.get(inn.bowling_team_id)?.name ?? "Bowling Team",
+      bowlingTeamCode: teamMap.get(inn.bowling_team_id)?.code ?? "BWL",
       status: inn.status,
       targetRuns: inn.target_runs,
       totalRuns: inn.total_runs,
@@ -521,28 +643,23 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
           noBalls: bw.no_balls,
           economy: Number(bw.economy),
         })),
-      recentDeliveries: [...innDels]
-        .reverse()
-        .slice(0, 24)
-        .map((d) => {
-          const ex = extrasByDel.get(d.id) ?? [];
-          const wkt = wktByDel.get(d.id);
-          return {
-            id: d.id,
-            sequenceNo: d.sequence_no,
-            overNumber: d.over_number,
-            ballInOver: d.ball_in_over,
-            isLegal: d.is_legal_delivery,
-            runsOffBat: d.runs_off_bat,
-            extrasRuns: d.extras_runs,
-            totalRuns: d.total_runs,
-            commentary: d.commentary,
-            extrasSummary: ex.map((e) => `${e.runs}${e.type === "wide" ? "wd" : e.type === "no_ball" ? "nb" : e.type === "leg_bye" ? "lb" : e.type === "bye" ? "b" : "pen"}`).join("+"),
-            isWicket: Boolean(wkt),
-            dismissalType: wkt?.dismissalType ?? null,
-            isVoided: d.is_voided,
-          };
-        }),
+      recentDeliveries: allDeliveries.slice(0, 24).map((d) => ({
+        id: d.id,
+        sequenceNo: d.sequenceNo,
+        overNumber: d.overNumber,
+        ballInOver: d.ballInOver,
+        isLegal: d.isLegal,
+        runsOffBat: d.runsOffBat,
+        extrasRuns: d.extrasRuns,
+        totalRuns: d.totalRuns,
+        commentary: d.commentary,
+        extrasSummary: d.extrasSummary,
+        isWicket: d.isWicket,
+        dismissalType: d.dismissalType,
+        isVoided: d.isVoided,
+      })),
+      allDeliveries,
+      lastBallWasNoBall: lastActiveWasNoBall,
       fallOfWickets,
       partnerships,
     };
@@ -552,6 +669,7 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
     match: {
       id: m.id,
       tournamentId: m.tournament_id,
+      tournamentName: (tournRes.data as { name?: string } | null)?.name ?? "Tournament",
       matchNumber: m.match_number,
       stage: m.stage as MatchStage,
       title: m.title,
@@ -559,8 +677,12 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
       awayTeamId: m.away_team_id,
       homeTeamName: teamMap.get(m.home_team_id)?.name ?? "Home",
       homeTeamCode: teamMap.get(m.home_team_id)?.code ?? "HM",
+      homeTeamLogoUrl: teamMap.get(m.home_team_id)?.logoUrl ?? null,
+      homeTeamColor: teamMap.get(m.home_team_id)?.color ?? null,
       awayTeamName: teamMap.get(m.away_team_id)?.name ?? "Away",
       awayTeamCode: teamMap.get(m.away_team_id)?.code ?? "AW",
+      awayTeamLogoUrl: teamMap.get(m.away_team_id)?.logoUrl ?? null,
+      awayTeamColor: teamMap.get(m.away_team_id)?.color ?? null,
       venue: m.venue,
       city: m.city,
       scheduledAt: m.scheduled_at,

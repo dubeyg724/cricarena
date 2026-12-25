@@ -105,3 +105,15 @@ export const completeMatchSchema = z.object({
   winMarginRuns: z.number().int().nonnegative().nullable().optional(),
   winMarginWickets: z.number().int().min(0).max(10).nullable().optional(),
 });
+
+export const correctDeliverySchema = z.object({
+  matchId: uuidSchema,
+  deliveryId: uuidSchema,
+  reason: z.string().trim().min(3, "Correction reason is required.").max(300),
+  runsOffBat: z.number().int().min(0).max(7),
+  extraType: z.enum(["wide", "no_ball", "bye", "leg_bye", "penalty"]).nullable().optional(),
+  extraRuns: z.number().int().min(0).max(7).default(0),
+  dismissalType: DISMISSAL_ENUM.nullable().optional(),
+  dismissedPlayerId: uuidSchema.nullable().optional(),
+  fielderId: uuidSchema.nullable().optional(),
+});

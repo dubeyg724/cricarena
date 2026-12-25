@@ -31,24 +31,21 @@ export default async function MatchDetailPage({
     );
 
   return (
-    <>
-      <div className="mb-4 flex flex-col gap-1">
+    <div className="space-y-2.5 sm:space-y-3">
+      <div className="mx-auto flex max-w-4xl items-center justify-between gap-2">
         <Link
           href={`/matches?tournament=${data.match.tournamentId}`}
-          className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-emerald-700"
+          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-white hover:text-emerald-700"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to Matches
+          <ArrowLeft className="h-4 w-4" />
+          <span>Matches</span>
         </Link>
-        <h2 className="text-lg font-bold tracking-tight text-slate-900">
-          Match #{data.match.matchNumber}: {data.match.homeTeamCode} vs {data.match.awayTeamCode}
-        </h2>
-        <p className="text-xs text-slate-500">
-          {data.match.venue ?? "Venue TBD"} · Live Scorer &amp; Auto-Generated Scorecard
+        <p className="truncate text-xs font-semibold text-slate-500">
+          Match #{data.match.matchNumber} · {data.match.homeTeamCode} vs {data.match.awayTeamCode}
         </p>
       </div>
 
       <MatchScorerAndScorecard data={data} canScore={canScore} />
-    </>
+    </div>
   );
 }

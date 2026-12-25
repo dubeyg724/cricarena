@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -18,6 +18,13 @@ export const metadata: Metadata = {
   title: "CricArena — Multi-Tournament Cricket Management Platform",
   description:
     "Enterprise multi-tournament, multi-season cricket management with live real-time player auctions, ball-by-ball scoring, INR purse ledger, and career statistics.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#0a1628",
 };
 
 export default function RootLayout({
