@@ -1388,4 +1388,110 @@ BEGIN
 END $$;
 SQL
 
+echo "15) Running Instant Scoring Idempotency & Single-Writer Ownership Tests..."
+$PSQL <<'SQL'
+DO $$
+DECLARE
+  v_super UUID := '10000000-0000-4000-8000-000000000001';
+  v_t_dcl UUID := '30000000-0000-4000-8000-000000000002';
+  v_tt1 UUID;
+  v_tt2 UUID;
+  v_p1 UUID := '40000000-0000-4000-8000-000000000001';
+  v_p2 UUID := '40000000-0000-4000-8000-000000000002';
+  v_p3 UUID := '40000000-0000-4000-8000-000000000003';
+  v_match_id UUID;
+  v_inn_id UUID;
+  v_ev_id UUID := '90000000-0000-4000-8000-000000000001';
+  v_ev_id2 UUID := '90000000-0000-4000-8000-000000000002';
+  v_d1 public.deliveries%ROWTYPE;
+  v_d1_retry public.deliveries%ROWTYPE;
+  v_d2 public.deliveries%ROWTYPE;
+  v_own JSONB;
+  v_cnt INT;
+  v_err TEXT;
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, TRUE);
+
+  SELECT id INTO v_p1 FROM public.players WHERE is_active = TRUE ORDER BY created_at LIMIT 1;
+  SELECT id INTO v_p2 FROM public.players WHERE is_active = TRUE AND id <> v_p1 ORDER BY created_at LIMIT 1;
+  SELECT id INTO v_p3 FROM public.players WHERE is_active = TRUE AND id NOT IN (v_p1, v_p2) ORDER BY created_at LIMIT 1;
+  ASSERT v_p1 IS NOT NULL AND v_p2 IS NOT NULL AND v_p3 IS NOT NULL, 'Need 3 active players for section 15';
+
+  SELECT id INTO v_tt1 FROM public.tournament_teams WHERE tournament_id = v_t_dcl ORDER BY created_at LIMIT 1;
+  SELECT id INTO v_tt2 FROM public.tournament_teams WHERE tournament_id = v_t_dcl AND id <> v_tt1 ORDER BY created_at LIMIT 1;
+
+  IF v_tt1 IS NULL OR v_tt2 IS NULL THEN
+    RAISE NOTICE 'Skipping section 15 fixture creation (need 2 teams in DCL)';
+    RETURN;
+  END IF;
+
+  INSERT INTO public.matches (tournament_id, match_number, stage, home_team_id, away_team_id, overs_per_innings, balls_per_over)
+  VALUES (v_t_dcl, 777, 'league', v_tt1, v_tt2, 5, 6)
+  RETURNING id INTO v_match_id;
+
+  PERFORM public.record_match_toss(v_match_id, v_tt1, 'bat');
+  SELECT id INTO v_inn_id FROM public.match_innings WHERE match_id = v_match_id AND innings_number = 1;
+
+  -- 1. Device A acquires single-writer scoring lease
+  v_own := public.acquire_scoring_ownership(v_inn_id, 'dev-device-alpha', FALSE);
+  ASSERT (v_own ->> 'acquired')::boolean = TRUE, format('Device A should acquire lease, got %s', v_own);
+
+  -- 2. Device B without force_transfer is denied cleanly
+  v_own := public.acquire_scoring_ownership(v_inn_id, 'dev-device-beta', FALSE);
+  ASSERT (v_own ->> 'acquired')::boolean = FALSE, format('Device B should NOT steal active lease, got %s', v_own);
+
+  -- 3. Device B delivery attempt is blocked with SCORING_LOCKED
+  BEGIN
+    PERFORM public.record_delivery_v2(
+      v_inn_id, v_p3, v_p1, v_p2, 4, '[]'::jsonb, NULL, NULL, NULL, NULL, NULL, FALSE,
+      v_ev_id2, 'dev-device-beta'
+    );
+    RAISE EXCEPTION 'Device B must NOT score while Device A holds lease';
+  EXCEPTION WHEN serialization_failure THEN
+    GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+    ASSERT v_err LIKE '%SCORING_LOCKED%', format('Expected SCORING_LOCKED error, got %s', v_err);
+  END;
+
+  -- 4. Device A records delivery with client_event_id
+  SELECT * INTO v_d1 FROM public.record_delivery_v2(
+    v_inn_id, v_p3, v_p1, v_p2, 4, '[]'::jsonb, NULL, NULL, NULL, NULL, NULL, FALSE,
+    v_ev_id, 'dev-device-alpha'
+  );
+  ASSERT v_d1.client_event_id = v_ev_id, 'client_event_id must be persisted on delivery';
+
+  -- 5. Duplicate retry with SAME client_event_id returns ORIGINAL row with zero duplication
+  SELECT * INTO v_d1_retry FROM public.record_delivery_v2(
+    v_inn_id, v_p3, v_p1, v_p2, 4, '[]'::jsonb, NULL, NULL, NULL, NULL, NULL, FALSE,
+    v_ev_id, 'dev-device-alpha'
+  );
+  ASSERT v_d1_retry.id = v_d1.id, 'Retry must return exact original delivery ID';
+  SELECT COUNT(*) INTO v_cnt FROM public.deliveries WHERE match_innings_id = v_inn_id;
+  ASSERT v_cnt = 1, format('Expected exactly 1 delivery row after retry, got %s', v_cnt);
+  ASSERT (SELECT total_runs FROM public.match_innings WHERE id = v_inn_id) = 4,
+    'Total runs must stay 4 after duplicate retry';
+
+  -- 6. Explicit force_transfer hands ownership to Device B and logs audit event
+  v_own := public.acquire_scoring_ownership(v_inn_id, 'dev-device-beta', TRUE);
+  ASSERT (v_own ->> 'acquired')::boolean = TRUE, 'Device B should acquire after force transfer';
+  ASSERT EXISTS (
+    SELECT 1 FROM public.match_events
+    WHERE match_innings_id = v_inn_id AND event_type = 'scoring_ownership_transfer'
+  ), 'Ownership transfer event must be logged';
+
+  -- 7. Device B can now score cleanly
+  SELECT * INTO v_d2 FROM public.record_delivery_v2(
+    v_inn_id, v_p3, v_p1, v_p2, 6, '[]'::jsonb, NULL, NULL, NULL, NULL, NULL, FALSE,
+    v_ev_id2, 'dev-device-beta'
+  );
+  ASSERT v_d2.sequence_no = 2 AND (SELECT total_runs FROM public.match_innings WHERE id = v_inn_id) = 10,
+    'Second ball after ownership transfer must bring total to 10';
+
+  -- 8. Release lease cleanly
+  ASSERT ((public.release_scoring_ownership(v_inn_id, 'dev-device-beta') ->> 'released')::boolean) = TRUE,
+    'Owner device must be able to release lease';
+
+  RAISE NOTICE 'ALL INSTANT SCORING IDEMPOTENCY & OWNERSHIP TESTS PASSED!';
+END $$;
+SQL
+
 echo "Database verification succeeded!"

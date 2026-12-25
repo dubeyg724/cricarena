@@ -82,6 +82,8 @@ export const recordDeliveryV2Schema = z.object({
   assistFielderId: uuidSchema.nullable().optional(),
   commentary: z.string().trim().max(300).optional().or(z.literal("")),
   isFreeHit: z.boolean().default(false),
+  clientEventId: uuidSchema.optional(),
+  deviceId: z.string().trim().min(4).max(120).optional(),
 });
 
 export const undoDeliverySchema = z.object({

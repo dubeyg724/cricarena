@@ -28,6 +28,7 @@ import {
   controlAuctionSessionAction,
   finalizeLotAction,
   placeLiveBidAction,
+  startAuctionPoolAction,
 } from "@/app/actions/live-auction.actions";
 import { formatINR, formatINRCompact, parseINRToPaise } from "@/lib/currency/inr";
 import { formatDateTime } from "@/lib/utils";
@@ -36,9 +37,10 @@ interface LiveAuctionRoomProps {
   state: LiveAuctionState;
   currentUserId: string | null;
   isAdmin: boolean;
+  initialPool?: string | null;
 }
 
-export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRoomProps) {
+export function LiveAuctionRoom({ state, currentUserId, isAdmin, initialPool }: LiveAuctionRoomProps) {
   const [auctionState, setAuctionState] = React.useState<LiveAuctionState>(state);
   const { session, lots, currentLot, bidsForCurrentLot, teams, events } = auctionState;
 
@@ -71,6 +73,7 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
   const [manualPriceINR, setManualPriceINR] = React.useState("");
   const [manualReason, setManualReason] = React.useState("");
   const [showManual, setShowManual] = React.useState(false);
+  const [selectedPool, setSelectedPool] = React.useState<string>(initialPool || "__ALL__");
 
   // Sync props if SSR ever reloads (e.g. manual refresh)
   React.useEffect(() => {
@@ -310,7 +313,21 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
     );
   };
 
-  const queueLots = lots.filter((l) => l.status === "pending" || l.status === "unsold");
+  const allQueueLots = lots.filter((l) => l.status === "pending" || l.status === "unsold");
+  const poolNames = React.useMemo(() => {
+    const names = new Set<string>();
+    for (const l of lots) {
+      names.add(l.setName || "General");
+    }
+    return Array.from(names);
+  }, [lots]);
+  const queueLots = React.useMemo(
+    () =>
+      selectedPool === "__ALL__"
+        ? allQueueLots
+        : allQueueLots.filter((l) => (l.setName || "General") === selectedPool),
+    [allQueueLots, selectedPool]
+  );
   const resolvedLots = lots.filter((l) => l.status === "sold" || l.status === "withdrawn");
 
   const canCaptainBidNow =
@@ -765,9 +782,67 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
           {/* Up Next Queue + Resolved Lots */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <Card>
-              <CardHeader>
-                <CardTitle>Up Next Queue ({queueLots.length})</CardTitle>
-                <CardDescription>Pending &amp; unsold lots ready for bidding</CardDescription>
+              <CardHeader className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <CardTitle>Up Next Queue ({queueLots.length})</CardTitle>
+                    <CardDescription>Pending &amp; unsold lots ready for bidding</CardDescription>
+                  </div>
+                  {isAdmin && queueLots.length > 0 && session.status !== "completed" ? (
+                    <Button
+                      size="sm"
+                      disabled={busy !== null}
+                      onClick={() =>
+                        runAction(
+                          `start-pool-${selectedPool}`,
+                          () =>
+                            startAuctionPoolAction({
+                              sessionId: session.id,
+                              setName: selectedPool,
+                            }),
+                          selectedPool === "__ALL__"
+                            ? "Started next player on the auction block!"
+                            : `Started ${selectedPool} on the auction block!`
+                        )
+                      }
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      {selectedPool === "__ALL__" ? "Start Next" : `Start ${selectedPool}`}
+                    </Button>
+                  ) : null}
+                </div>
+                {poolNames.length > 1 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPool("__ALL__")}
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ring-1 transition-colors ${
+                        selectedPool === "__ALL__"
+                          ? "bg-[#0a1628] text-white ring-[#0a1628]"
+                          : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"
+                      }`}
+                    >
+                      All ({allQueueLots.length})
+                    </button>
+                    {poolNames.map((name) => {
+                      const count = allQueueLots.filter((l) => (l.setName || "General") === name).length;
+                      return (
+                        <button
+                          key={name}
+                          type="button"
+                          onClick={() => setSelectedPool(name)}
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ring-1 transition-colors ${
+                            selectedPool === name
+                              ? "bg-emerald-600 text-white ring-emerald-700"
+                              : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"
+                          }`}
+                        >
+                          {name} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
               </CardHeader>
               <CardContent className="max-h-72 space-y-2 overflow-y-auto">
                 {queueLots.length === 0 ? (
@@ -780,7 +855,10 @@ export function LiveAuctionRoom({ state, currentUserId, isAdmin }: LiveAuctionRo
                     >
                       <div className="min-w-0">
                         <p className="truncate font-semibold text-slate-900">
-                          #{lot.lotNumber} {lot.fullName}
+                          #{lot.lotNumber} {lot.fullName}{" "}
+                          <span className="ml-1 rounded bg-slate-200/70 px-1.5 py-0.5 text-[9px] font-bold text-slate-700">
+                            {lot.setName}
+                          </span>
                         </p>
                         <p className="text-[11px] text-slate-500">
                           {lot.specialization.replaceAll("_", " ")} · {formatINR(lot.basePricePaise)} ·{" "}

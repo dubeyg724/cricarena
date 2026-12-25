@@ -9,10 +9,12 @@ export const dynamic = "force-dynamic";
 
 export default async function LiveAuctionRoomPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ sessionId: string }>;
+  searchParams: Promise<{ pool?: string }>;
 }) {
-  const { sessionId } = await params;
+  const [{ sessionId }, sp] = await Promise.all([params, searchParams]);
   const [state, currentUser] = await Promise.all([
     getLiveAuctionState(sessionId),
     getCurrentUserContext(),
@@ -48,6 +50,7 @@ export default async function LiveAuctionRoomPage({
         state={state}
         currentUserId={currentUser?.id ?? null}
         isAdmin={isAdmin}
+        initialPool={sp.pool ?? null}
       />
     </>
   );

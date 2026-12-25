@@ -4,12 +4,16 @@ import * as React from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeftRight,
   CheckCircle2,
   CircleDot,
+  Cloud,
+  CloudOff,
   Coins,
   Flag,
   Loader2,
+  Lock,
   MoreHorizontal,
   PencilLine,
   Radio,
@@ -19,11 +23,14 @@ import {
   UserCheck,
   Users,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BottomSheet } from "@/components/matches/bottom-sheet";
 import { DeliveryBallPill } from "@/components/matches/delivery-badge";
 import { TeamAvatar } from "@/components/matches/team-avatar";
+import {
+  SyncQueueSheet,
+  type ScoringOwnershipState,
+} from "@/components/matches/sync-queue-sheet";
 import {
   CompleteMatchSheet,
   EditDeliverySheet,
@@ -34,6 +41,11 @@ import {
   type ExtraSheetMode,
 } from "@/components/matches/match-scorer-sheets";
 import type {
+  DeliveryQueueRecord,
+  LocalDeliveryPayload,
+} from "@/lib/scoring/local-db";
+import type { SyncTelemetry } from "@/lib/scoring/sync-engine";
+import type {
   InningsScorecardDTO,
   MatchFullScorecard,
 } from "@/domain/repositories/scoring.repository";
@@ -41,7 +53,6 @@ import type { DismissalType, ExtraType } from "@/domain/types/database";
 import {
   completeMatchAction,
   endInningsAction,
-  recordDeliveryV2Action,
   recordPenaltyRunsAction,
   recordTossAction,
   setCreaseAction,
@@ -56,6 +67,17 @@ interface MatchScorerTabProps {
   canScore: boolean;
   onRefreshState: () => Promise<MatchFullScorecard | null>;
   onNavigateTab: (tab: "overview" | "scoring" | "scorecard" | "commentary") => void;
+  queue: DeliveryQueueRecord[];
+  isOnline: boolean;
+  isSyncing: boolean;
+  telemetry: SyncTelemetry;
+  ownership: ScoringOwnershipState | null;
+  takingControl: boolean;
+  onInstantScore: (inningsId: string, payload: LocalDeliveryPayload) => Promise<DeliveryQueueRecord>;
+  onCancelPending: (clientEventId: string) => Promise<void>;
+  onRetryAll: () => Promise<void>;
+  onRetryItem: (clientEventId: string) => Promise<void>;
+  onTakeControl: () => void;
 }
 
 type PickerTarget = "striker" | "non_striker" | "bowler" | null;
@@ -66,6 +88,17 @@ export function MatchScorerTab({
   canScore,
   onRefreshState,
   onNavigateTab,
+  queue,
+  isOnline,
+  isSyncing,
+  telemetry,
+  ownership,
+  takingControl,
+  onInstantScore,
+  onCancelPending,
+  onRetryAll,
+  onRetryItem,
+  onTakeControl,
 }: MatchScorerTabProps) {
   const { match, innings, homeSquad, awaySquad } = data;
   const isCompleted = ["completed", "tied", "no_result", "abandoned"].includes(match.status);
@@ -109,6 +142,29 @@ export function MatchScorerTab({
   const [completeOpen, setCompleteOpen] = React.useState(false);
   const [confirmUndoOpen, setConfirmUndoOpen] = React.useState(false);
   const [confirmEndInnOpen, setConfirmEndInnOpen] = React.useState(false);
+  const [syncSheetOpen, setSyncSheetOpen] = React.useState(false);
+
+  const unackedForMatch = React.useMemo(
+    () => queue.filter((r) => r.sync_status !== "SYNCED"),
+    [queue]
+  );
+  const pendingForActiveInnings = React.useMemo(
+    () =>
+      activeInn
+        ? unackedForMatch
+            .filter((r) => r.innings_id === activeInn.id)
+            .sort((a, b) => a.local_sequence - b.local_sequence)
+        : [],
+    [unackedForMatch, activeInn]
+  );
+  const failedCount = React.useMemo(
+    () => unackedForMatch.filter((r) => r.sync_status === "FAILED").length,
+    [unackedForMatch]
+  );
+  const latestPendingBall =
+    pendingForActiveInnings.length > 0
+      ? pendingForActiveInnings[pendingForActiveInnings.length - 1]
+      : null;
 
   // Local free-hit flag synced cleanly from backend last-ball status
   const isFreeHit = Boolean(activeInn?.lastBallWasNoBall);
@@ -247,30 +303,32 @@ export function MatchScorerTab({
 
   const handleQuickRun = async (runsOffBat: number) => {
     if (!activeInn || !ensureReadyToScore()) return;
-    const ok = await runServerAction(
-      `run-${runsOffBat}`,
-      () =>
-        recordDeliveryV2Action({
-          matchId: match.id,
-          matchInningsId: activeInn.id,
-          bowlerId,
-          strikerId,
-          nonStrikerId,
-          runsOffBat,
-          extras: [],
-          isFreeHit,
-        }),
-      runsOffBat === 4
-        ? "FOUR recorded!"
-        : runsOffBat === 6
-          ? "SIX recorded!"
-          : runsOffBat === 0
-            ? "Dot ball recorded."
-            : `${runsOffBat} run${runsOffBat === 1 ? "" : "s"} recorded.`
-    );
-    if (ok) {
-      if (runsOffBat === 4) triggerFlash("FOUR!", "four");
-      if (runsOffBat === 6) triggerFlash("SIX!", "six");
+    // INSTANT 0ms optimistic update -> IndexedDB -> non-blocking background sync
+    void onInstantScore(activeInn.id, {
+      bowlerId,
+      strikerId,
+      nonStrikerId,
+      runsOffBat,
+      extras: [],
+      dismissalType: null,
+      dismissedPlayerId: null,
+      fielderId: null,
+      isFreeHit,
+    });
+    if (runsOffBat === 4) {
+      triggerFlash("FOUR!", "four");
+      setFeedback({ type: "ok", msg: "FOUR saved locally — syncing…" });
+    } else if (runsOffBat === 6) {
+      triggerFlash("SIX!", "six");
+      setFeedback({ type: "ok", msg: "SIX saved locally — syncing…" });
+    } else {
+      setFeedback({
+        type: "ok",
+        msg:
+          runsOffBat === 0
+            ? "Dot ball saved locally."
+            : `${runsOffBat} run${runsOffBat === 1 ? "" : "s"} saved locally.`,
+      });
     }
   };
 
@@ -285,66 +343,29 @@ export function MatchScorerTab({
     nextFreeHit: boolean;
   }) => {
     if (!activeInn || !ensureReadyToScore()) return;
-    let needsBowlerPrompt = false;
-    const ok = await runServerAction(
-      "extra-submit",
-      () =>
-        recordDeliveryV2Action({
-          matchId: match.id,
-          matchInningsId: activeInn.id,
-          bowlerId,
-          strikerId,
-          nonStrikerId,
-          runsOffBat: payload.runsOffBat,
-          extras: payload.extras,
-          dismissalType: payload.dismissalType,
-          dismissedPlayerId: payload.dismissedPlayerId,
-          fielderId: payload.fielderId,
-          isFreeHit,
-        }),
-      payload.dismissalType
-        ? "Extra + Run Out recorded!"
+    setExtraSheetMode(null);
+    void onInstantScore(activeInn.id, {
+      bowlerId,
+      strikerId,
+      nonStrikerId,
+      runsOffBat: payload.runsOffBat,
+      extras: payload.extras,
+      dismissalType: payload.dismissalType,
+      dismissedPlayerId: payload.dismissedPlayerId,
+      fielderId: payload.fielderId,
+      isFreeHit,
+      incomingBatterId: payload.incomingBatterId,
+      replaceAsStriker: payload.replaceAsStriker,
+    });
+    if (payload.dismissalType) triggerFlash("WICKET!", "wicket");
+    setFeedback({
+      type: "ok",
+      msg: payload.dismissalType
+        ? "Extra + Run Out saved locally — syncing…"
         : payload.nextFreeHit
-          ? "No Ball recorded — next ball is Free Hit!"
-          : "Extra delivery recorded.",
-      async () => {
-        if (payload.dismissalType && payload.incomingBatterId) {
-          const fresh = await onRefreshState();
-          const freshInn = fresh?.innings.find((i) => i.id === activeInn.id);
-          const freshBowler = freshInn?.currentBowlerId ?? bowlerId;
-          if (!freshBowler) {
-            needsBowlerPrompt = true;
-            return;
-          }
-          const baseStriker = freshInn?.currentStrikerId ?? strikerId;
-          const baseNonStriker = freshInn?.currentNonStrikerId ?? nonStrikerId;
-          const nextStriker = payload.replaceAsStriker
-            ? payload.incomingBatterId
-            : baseStriker === payload.dismissedPlayerId
-              ? baseNonStriker
-              : baseStriker;
-          const nextNonStriker = payload.replaceAsStriker
-            ? baseNonStriker === payload.dismissedPlayerId
-              ? baseStriker
-              : baseNonStriker
-            : payload.incomingBatterId;
-          if (nextStriker && nextNonStriker && nextStriker !== nextNonStriker) {
-            await setCreaseAction({
-              matchId: match.id,
-              matchInningsId: activeInn.id,
-              strikerId: nextStriker,
-              nonStrikerId: nextNonStriker,
-              bowlerId: freshBowler,
-            });
-          }
-        }
-      }
-    );
-    if (ok) {
-      setExtraSheetMode(null);
-      if (payload.dismissalType) triggerFlash("WICKET!", "wicket");
-      if (needsBowlerPrompt) setPickerTarget("bowler");
-    }
+          ? "No Ball saved — next ball is Free Hit!"
+          : "Extra saved locally — syncing…",
+    });
   };
 
   const handleWicketSubmit = async (payload: {
@@ -356,63 +377,22 @@ export function MatchScorerTab({
     replaceAsStriker: boolean;
   }) => {
     if (!activeInn || !ensureReadyToScore()) return;
-    let needsBowlerPrompt = false;
-    const ok = await runServerAction(
-      "wicket-submit",
-      () =>
-        recordDeliveryV2Action({
-          matchId: match.id,
-          matchInningsId: activeInn.id,
-          bowlerId,
-          strikerId,
-          nonStrikerId,
-          runsOffBat: payload.runsOffBat,
-          extras: [],
-          dismissalType: payload.dismissalType,
-          dismissedPlayerId: payload.dismissedPlayerId,
-          fielderId: payload.fielderId,
-          isFreeHit,
-        }),
-      "WICKET recorded!",
-      async () => {
-        if (payload.incomingBatterId) {
-          const fresh = await onRefreshState();
-          const freshInn = fresh?.innings.find((i) => i.id === activeInn.id);
-          // Do not overwrite NULL bowler when the wicket fell on the last ball of an over
-          const freshBowler = freshInn?.currentBowlerId ?? null;
-          if (!freshBowler) {
-            needsBowlerPrompt = true;
-            return;
-          }
-          const baseStriker = freshInn?.currentStrikerId ?? strikerId;
-          const baseNonStriker = freshInn?.currentNonStrikerId ?? nonStrikerId;
-          const nextStriker = payload.replaceAsStriker
-            ? payload.incomingBatterId
-            : payload.dismissedPlayerId === baseStriker
-              ? baseNonStriker
-              : baseStriker;
-          const nextNonStriker = payload.replaceAsStriker
-            ? payload.dismissedPlayerId === baseNonStriker
-              ? baseStriker
-              : baseNonStriker
-            : payload.incomingBatterId;
-          if (nextStriker && nextNonStriker && nextStriker !== nextNonStriker) {
-            await setCreaseAction({
-              matchId: match.id,
-              matchInningsId: activeInn.id,
-              strikerId: nextStriker,
-              nonStrikerId: nextNonStriker,
-              bowlerId: freshBowler,
-            });
-          }
-        }
-      }
-    );
-    if (ok) {
-      setWicketOpen(false);
-      triggerFlash("WICKET!", "wicket");
-      if (needsBowlerPrompt) setPickerTarget("bowler");
-    }
+    setWicketOpen(false);
+    void onInstantScore(activeInn.id, {
+      bowlerId,
+      strikerId,
+      nonStrikerId,
+      runsOffBat: payload.runsOffBat,
+      extras: [],
+      dismissalType: payload.dismissalType,
+      dismissedPlayerId: payload.dismissedPlayerId,
+      fielderId: payload.fielderId,
+      isFreeHit,
+      incomingBatterId: payload.incomingBatterId,
+      replaceAsStriker: payload.replaceAsStriker,
+    });
+    triggerFlash("WICKET!", "wicket");
+    setFeedback({ type: "ok", msg: "WICKET saved locally — syncing…" });
   };
 
   const handleSelectCreasePlayer = async (target: PickerTarget, playerId: string) => {
@@ -621,15 +601,55 @@ export function MatchScorerTab({
               {activeInn.battingTeamCode} vs {activeInn.bowlingTeamCode}
             </span>
           </div>
-          {isFreeHit ? (
-            <span className="shrink-0 rounded-full bg-sky-400 px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#060e1a]">
-              Free Hit
-            </span>
-          ) : (
-            <Badge className="bg-white/10 text-[10px] uppercase text-slate-200 ring-white/15">
-              {match.status.replaceAll("_", " ")}
-            </Badge>
-          )}
+          <div className="flex items-center gap-1.5">
+            {isFreeHit ? (
+              <span className="shrink-0 rounded-full bg-sky-400 px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#060e1a]">
+                Free Hit
+              </span>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setSyncSheetOpen(true)}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold transition-colors ${
+                failedCount > 0
+                  ? "bg-rose-500/90 text-white"
+                  : !isOnline
+                    ? "bg-amber-400 text-[#060e1a]"
+                    : isSyncing
+                      ? "bg-sky-400/25 text-sky-200 ring-1 ring-sky-300/40"
+                      : unackedForMatch.length > 0
+                        ? "bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/40"
+                        : "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30"
+              }`}
+            >
+              {failedCount > 0 ? (
+                <>
+                  <AlertTriangle className="h-3 w-3" />
+                  Sync issue ({failedCount})
+                </>
+              ) : !isOnline ? (
+                <>
+                  <CloudOff className="h-3 w-3" />
+                  Offline{unackedForMatch.length > 0 ? ` · ${unackedForMatch.length}` : ""}
+                </>
+              ) : isSyncing ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  Syncing ({unackedForMatch.length})
+                </>
+              ) : unackedForMatch.length > 0 ? (
+                <>
+                  <Cloud className="h-3 w-3" />
+                  Saved locally ({unackedForMatch.length})
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-3 w-3" />
+                  Synced
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         <div className="flex items-end justify-between gap-3 px-4 py-3.5 sm:px-5 sm:py-4">
@@ -714,6 +734,20 @@ export function MatchScorerTab({
           ) : null}
         </AnimatePresence>
       </div>
+
+      {/* Single-Writer Ownership Conflict Banner */}
+      {ownership?.lockedByOther ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900">
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <Lock className="h-4 w-4 shrink-0 text-rose-600" />
+            <strong>{ownership.ownerName ?? "Another scorer"}</strong> holds scoring control on another device.
+          </span>
+          <Button size="sm" variant="danger" disabled={takingControl || !isOnline} onClick={onTakeControl}>
+            {takingControl ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            Take Control
+          </Button>
+        </div>
+      ) : null}
 
       {/* Inline Feedback Banner */}
       <AnimatePresence>
@@ -1182,8 +1216,12 @@ export function MatchScorerTab({
       <BottomSheet
         open={confirmUndoOpen}
         onClose={() => setConfirmUndoOpen(false)}
-        title="Undo Last Delivery?"
-        subtitle="Marks the latest active delivery as voided and recalculates the scorecard."
+        title={latestPendingBall ? "Cancel Pending Ball?" : "Undo Last Delivery?"}
+        subtitle={
+          latestPendingBall
+            ? "Removes the unsynced local ball immediately with zero server delay."
+            : "Marks the latest active delivery as voided and recalculates the scorecard."
+        }
         footer={
           <div className="grid grid-cols-2 gap-2.5">
             <Button variant="outline" size="lg" className="h-12" onClick={() => setConfirmUndoOpen(false)}>
@@ -1195,6 +1233,12 @@ export function MatchScorerTab({
               className="h-12 font-bold"
               disabled={busy === "undo"}
               onClick={async () => {
+                if (latestPendingBall) {
+                  await onCancelPending(latestPendingBall.client_event_id);
+                  setConfirmUndoOpen(false);
+                  setFeedback({ type: "ok", msg: "Pending delivery cancelled locally." });
+                  return;
+                }
                 const ok = await runServerAction(
                   "undo",
                   () =>
@@ -1208,15 +1252,32 @@ export function MatchScorerTab({
               }}
             >
               {busy === "undo" ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              Undo Ball
+              {latestPendingBall ? "Cancel Pending" : "Undo Ball"}
             </Button>
           </div>
         }
       >
         <p className="text-xs leading-relaxed text-slate-600">
-          This preserves full audit history by voiding the delivery instead of hard-deleting it.
+          {latestPendingBall
+            ? "This delivery has not been committed to the server yet, so removing it rolls back your local optimistic score cleanly."
+            : "This preserves full audit history by voiding the delivery instead of hard-deleting it."}
         </p>
       </BottomSheet>
+
+      <SyncQueueSheet
+        open={syncSheetOpen}
+        onClose={() => setSyncSheetOpen(false)}
+        isOnline={isOnline}
+        isSyncing={isSyncing}
+        queue={queue}
+        telemetry={telemetry}
+        ownership={ownership}
+        onRetryAll={() => void onRetryAll()}
+        onRetryItem={(id) => void onRetryItem(id)}
+        onRemoveItem={(id) => void onCancelPending(id)}
+        onTakeControl={onTakeControl}
+        takingControl={takingControl}
+      />
 
       {/* Confirm End Innings Sheet */}
       <BottomSheet

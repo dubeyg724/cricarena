@@ -7,7 +7,10 @@ import {
   finalizeAuctionLot,
   placeAuctionBid,
 } from "@/domain/repositories/auctions.repository";
-import { controlAuctionSession } from "@/domain/repositories/live-auction.repository";
+import {
+  controlAuctionSession,
+  getLiveAuctionState,
+} from "@/domain/repositories/live-auction.repository";
 import type { ActionResult } from "@/domain/types/database";
 import { getErrorMessage } from "@/lib/utils";
 
@@ -65,6 +68,89 @@ export async function finalizeLotAction(input: unknown): Promise<ActionResult> {
     revalidatePath(`/auctions/${parsed.data.sessionId}`);
     revalidatePath("/teams");
     return { success: true };
+  } catch (error) {
+    return { success: false, error: getErrorMessage(error) };
+  }
+}
+
+const startPoolSchema = z.object({
+  sessionId: uuidSchema,
+  setName: z.string().trim().min(1).max(60),
+});
+
+export async function startAuctionPoolAction(
+  input: unknown
+): Promise<ActionResult<{ sessionId: string; startedLotId: string | null; setName: string; alreadyBidding?: boolean; note?: string }>> {
+  const parsed = startPoolSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid pool selection." };
+  }
+  const { sessionId, setName } = parsed.data;
+  try {
+    const state = await getLiveAuctionState(sessionId);
+    if (!state) {
+      return { success: false, error: "Auction session not found." };
+    }
+
+    if (state.session.status === "completed") {
+      return { success: false, error: "This auction session is already completed." };
+    }
+
+    if (state.session.status === "draft" || state.session.status === "scheduled") {
+      await controlAuctionSession(sessionId, "start");
+    } else if (state.session.status === "paused") {
+      await controlAuctionSession(sessionId, "resume");
+    }
+
+    // If a lot is already actively bidding, avoid throwing — jump straight to the room
+    const activeBidding = state.lots.find((l) => l.status === "bidding");
+    if (activeBidding) {
+      revalidatePath(`/auctions/${sessionId}`);
+      revalidatePath("/auctions");
+      return {
+        success: true,
+        data: {
+          sessionId,
+          startedLotId: activeBidding.id,
+          setName,
+          alreadyBidding: true,
+          note: `${activeBidding.fullName} (${activeBidding.setName}) is already live on the block.`,
+        },
+      };
+    }
+
+    const poolMatches = state.lots.filter(
+      (l) => setName === "__ALL__" || l.setName.toLowerCase() === setName.toLowerCase()
+    );
+    const nextLot =
+      poolMatches.find((l) => l.status === "pending") ??
+      poolMatches.find((l) => l.status === "unsold") ??
+      null;
+
+    if (!nextLot) {
+      revalidatePath(`/auctions/${sessionId}`);
+      revalidatePath("/auctions");
+      return {
+        success: false,
+        error: `No pending or unsold players left in ${setName === "__ALL__" ? "this auction" : setName}.`,
+      };
+    }
+
+    await finalizeAuctionLot({
+      auctionPlayerId: nextLot.id,
+      resolution: "start_bidding",
+    });
+
+    revalidatePath(`/auctions/${sessionId}`);
+    revalidatePath("/auctions");
+    return {
+      success: true,
+      data: {
+        sessionId,
+        startedLotId: nextLot.id,
+        setName: nextLot.setName,
+      },
+    };
   } catch (error) {
     return { success: false, error: getErrorMessage(error) };
   }

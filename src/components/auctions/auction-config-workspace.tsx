@@ -7,7 +7,9 @@ import {
   AlertCircle,
   CheckCircle2,
   Gavel,
+  Layers,
   Loader2,
+  Play,
   Plus,
   Save,
   Trash2,
@@ -26,10 +28,12 @@ import type { TournamentTeamSummary } from "@/domain/repositories/teams.reposito
 import type { Tournament } from "@/domain/types/database";
 import {
   addPoolPlayerAction,
+  bulkAssignPlayersToPoolsAction,
   removePendingPoolLotAction,
   updatePoolLotAction,
   upsertAuctionConfigAction,
 } from "@/app/actions/phase3.actions";
+import { startAuctionPoolAction } from "@/app/actions/live-auction.actions";
 import { formatINR, parseINRToPaise } from "@/lib/currency/inr";
 
 const INPUT_CLASS =
@@ -104,7 +108,129 @@ export function AuctionConfigWorkspace({
 
   const [lotPriceDraft, setLotPriceDraft] = React.useState<Record<string, string>>({});
   const [lotSetDraft, setLotSetDraft] = React.useState<Record<string, string>>({});
-  const [addSetName, setAddSetName] = React.useState("General");
+  const [addSetName, setAddSetName] = React.useState("Pool A");
+  const [poolFilter, setPoolFilter] = React.useState<string>("__ALL__");
+
+  // 3-Pool Bulk Builder state
+  const [showPoolBuilder, setShowPoolBuilder] = React.useState(false);
+  const [poolDefs, setPoolDefs] = React.useState<Array<{ id: string; name: string; basePriceINR: string }>>([
+    { id: "pool-1", name: "Pool A", basePriceINR: "200000" },
+    { id: "pool-2", name: "Pool B", basePriceINR: "100000" },
+    { id: "pool-3", name: "Pool C", basePriceINR: "50000" },
+  ]);
+  const [playerPoolMap, setPlayerPoolMap] = React.useState<Record<string, string>>({});
+
+  // Reset pool filter when switching session
+  React.useEffect(() => {
+    setPoolFilter("__ALL__");
+    setPlayerPoolMap({});
+  }, [selectedSessionId]);
+
+  const poolSummaries = React.useMemo(() => {
+    const map = new Map<
+      string,
+      { setName: string; total: number; pending: number; bidding: number; sold: number; unsold: number }
+    >();
+    for (const lot of pool) {
+      const key = lot.setName || "General";
+      const cur = map.get(key) ?? {
+        setName: key,
+        total: 0,
+        pending: 0,
+        bidding: 0,
+        sold: 0,
+        unsold: 0,
+      };
+      cur.total += 1;
+      if (lot.status === "pending") cur.pending += 1;
+      else if (lot.status === "bidding") cur.bidding += 1;
+      else if (lot.status === "sold") cur.sold += 1;
+      else if (lot.status === "unsold") cur.unsold += 1;
+      map.set(key, cur);
+    }
+    return Array.from(map.values());
+  }, [pool]);
+
+  const filteredPool = React.useMemo(
+    () =>
+      poolFilter === "__ALL__"
+        ? pool
+        : pool.filter((lot) => (lot.setName || "General") === poolFilter),
+    [pool, poolFilter]
+  );
+
+  const handleSplitEvenly = () => {
+    const validPools = poolDefs.filter((p) => p.name.trim().length > 0);
+    if (validPools.length === 0 || eligible.length === 0) return;
+    const nextMap: Record<string, string> = {};
+    eligible.forEach((row, idx) => {
+      const target = validPools[idx % validPools.length];
+      if (target) nextMap[row.registrationId] = target.id;
+    });
+    setPlayerPoolMap(nextMap);
+  };
+
+  const handleBulkAssignPools = async () => {
+    if (!activeSession) return;
+    setFeedback(null);
+    const items: Array<{ registrationId: string; setName: string; basePricePaise: number }> = [];
+    try {
+      for (const [registrationId, poolDefId] of Object.entries(playerPoolMap)) {
+        const def = poolDefs.find((p) => p.id === poolDefId);
+        if (!def || !def.name.trim()) continue;
+        items.push({
+          registrationId,
+          setName: def.name.trim(),
+          basePricePaise: parseINRToPaise(def.basePriceINR || "0"),
+        });
+      }
+    } catch (err) {
+      setFeedback({ type: "err", msg: err instanceof Error ? err.message : "Invalid pool base price." });
+      return;
+    }
+
+    if (items.length === 0) {
+      setFeedback({ type: "err", msg: "Assign at least one player to a pool (or click Split Evenly)." });
+      return;
+    }
+
+    setBusy("bulk-pools");
+    const res = await bulkAssignPlayersToPoolsAction({
+      auctionSessionId: activeSession.id,
+      items,
+    });
+    setBusy(null);
+    if (!res.success) {
+      setFeedback({ type: "err", msg: res.error ?? "Failed to create pools." });
+      return;
+    }
+    const added = res.data?.added ?? 0;
+    const skipped = res.data?.skipped ?? 0;
+    setPlayerPoolMap({});
+    setShowPoolBuilder(false);
+    setFeedback({
+      type: "ok",
+      msg: `Added ${added} player${added === 1 ? "" : "s"} across your pools${skipped > 0 ? ` (${skipped} already in pool)` : ""}. You can now click Start Pool below!`,
+    });
+    router.refresh();
+  };
+
+  const handleStartPool = async (setName: string) => {
+    if (!activeSession) return;
+    setFeedback(null);
+    setBusy(`start-pool-${setName}`);
+    const res = await startAuctionPoolAction({
+      sessionId: activeSession.id,
+      setName,
+    });
+    setBusy(null);
+    if (!res.success) {
+      setFeedback({ type: "err", msg: res.error ?? "Could not start pool." });
+      return;
+    }
+    const poolQuery = setName === "__ALL__" ? "" : `?pool=${encodeURIComponent(setName)}`;
+    router.push(`/auctions/${activeSession.id}${poolQuery}`);
+  };
 
   const toggleTeam = (teamId: string) => {
     setCfg((prev) => ({
@@ -440,25 +566,315 @@ export function AuctionConfigWorkspace({
             />
           ) : null}
 
+          {/* Pools & Start Controls + 3-Pool Bulk Builder */}
+          {activeSession && !creatingNew ? (
+            <Card className="border-emerald-200/80">
+              <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <Layers className="h-4 w-4 text-emerald-600" />
+                    Pools &amp; Start Controls
+                  </CardTitle>
+                  <CardDescription>
+                    Create all 3 pools (Pool A, Pool B, Pool C) in one step and start any pool directly in the live auction room.
+                  </CardDescription>
+                </div>
+                {isTournamentAdmin ? (
+                  <Button
+                    size="sm"
+                    variant={showPoolBuilder ? "outline" : "primary"}
+                    onClick={() => setShowPoolBuilder((v) => !v)}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {showPoolBuilder ? "Close 3-Pool Setup" : "Setup All 3 Pools"}
+                  </Button>
+                ) : null}
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {/* Active Pools Summary Cards with Start Pool button */}
+                {poolSummaries.length === 0 ? (
+                  <p className="rounded-xl bg-slate-50 px-4 py-3 text-xs text-slate-500">
+                    No pools created yet. Click <strong>Setup All 3 Pools</strong> to create Pool A, Pool B, and Pool C together and assign players in one click.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    {poolSummaries.map((ps) => {
+                      const canStart = ps.pending > 0 || ps.unsold > 0 || ps.bidding > 0;
+                      return (
+                        <div
+                          key={ps.setName}
+                          className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5"
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-bold text-slate-900">{ps.setName}</span>
+                              <Badge variant={ps.bidding > 0 ? "live" : "navy"}>
+                                {ps.bidding > 0 ? "Live" : `${ps.total} lots`}
+                              </Badge>
+                            </div>
+                            <p className="mt-1.5 text-[11px] text-slate-600">
+                              Pending: <strong>{ps.pending}</strong> · Sold: <strong className="text-emerald-700">{ps.sold}</strong> · Unsold: <strong>{ps.unsold}</strong>
+                            </p>
+                          </div>
+                          {isTournamentAdmin ? (
+                            <Button
+                              size="sm"
+                              disabled={!canStart || busy !== null || activeSession.status === "completed"}
+                              onClick={() => handleStartPool(ps.setName)}
+                              className="w-full"
+                            >
+                              {busy === `start-pool-${ps.setName}` ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Play className="h-3.5 w-3.5" />
+                              )}
+                              {ps.bidding > 0 ? `Open ${ps.setName}` : `Start ${ps.setName}`}
+                            </Button>
+                          ) : (
+                            <Link
+                              href={`/auctions/${activeSession.id}?pool=${encodeURIComponent(ps.setName)}`}
+                              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-[#0a1628] text-xs font-semibold text-white hover:bg-[#11223d]"
+                            >
+                              Watch {ps.setName}
+                            </Link>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* 3-Pool Bulk Builder Drawer */}
+                {isTournamentAdmin && showPoolBuilder ? (
+                  <div className="space-y-4 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">Configure Pools &amp; Default Base Prices</p>
+                        <p className="text-[11px] text-slate-600">All 3 pools are created together in this session.</p>
+                      </div>
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setPoolDefs((prev) => [
+                              ...prev,
+                              {
+                                id: `pool-${Date.now()}`,
+                                name: `Pool ${String.fromCharCode(65 + prev.length)}`,
+                                basePriceINR: "50000",
+                              },
+                            ])
+                          }
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Add Pool
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="navy"
+                          disabled={eligible.length === 0}
+                          onClick={handleSplitEvenly}
+                        >
+                          Split Evenly ({eligible.length})
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      {poolDefs.map((def, idx) => (
+                        <div key={def.id} className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-2">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-bold uppercase text-emerald-700">Pool {idx + 1}</span>
+                            {poolDefs.length > 1 ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPoolDefs((prev) => prev.filter((p) => p.id !== def.id));
+                                  setPlayerPoolMap((prev) => {
+                                    const copy = { ...prev };
+                                    for (const [k, v] of Object.entries(copy)) {
+                                      if (v === def.id) delete copy[k];
+                                    }
+                                    return copy;
+                                  });
+                                }}
+                                className="text-slate-400 hover:text-rose-600"
+                                aria-label={`Remove ${def.name}`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            ) : null}
+                          </div>
+                          <input
+                            value={def.name}
+                            onChange={(e) =>
+                              setPoolDefs((prev) =>
+                                prev.map((p) => (p.id === def.id ? { ...p, name: e.target.value } : p))
+                              )
+                            }
+                            placeholder="Pool A"
+                            className={INPUT_CLASS}
+                          />
+                          <div>
+                            <label className="mb-0.5 block text-[10px] font-semibold text-slate-500">
+                              Base Price (₹)
+                            </label>
+                            <input
+                              value={def.basePriceINR}
+                              onChange={(e) =>
+                                setPoolDefs((prev) =>
+                                  prev.map((p) =>
+                                    p.id === def.id ? { ...p, basePriceINR: e.target.value } : p
+                                  )
+                                )
+                              }
+                              placeholder="100000"
+                              className={INPUT_CLASS}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Eligible Players Assignment Matrix */}
+                    <div className="rounded-lg border border-slate-200 bg-white">
+                      <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2 text-[11px] font-semibold text-slate-600">
+                        <span>Assign Approved Players to Pools</span>
+                        <span>{Object.keys(playerPoolMap).length} / {eligible.length} selected</span>
+                      </div>
+                      {eligible.length === 0 ? (
+                        <p className="p-4 text-xs text-slate-500">
+                          No unassigned approved players left. Approve more players in the tournament&apos;s Registrations tab first.
+                        </p>
+                      ) : (
+                        <ul className="max-h-64 divide-y divide-slate-100 overflow-y-auto">
+                          {eligible.map((row) => {
+                            const assigned = playerPoolMap[row.registrationId] ?? "";
+                            return (
+                              <li
+                                key={row.registrationId}
+                                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate font-semibold text-slate-900">{row.fullName}</p>
+                                  <p className="text-[10px] capitalize text-slate-500">
+                                    {row.specialization.replaceAll("_", " ")} · {row.playerCode}
+                                  </p>
+                                </div>
+                                <div className="flex flex-wrap gap-1">
+                                  {poolDefs.map((def) => {
+                                    const active = assigned === def.id;
+                                    return (
+                                      <button
+                                        key={def.id}
+                                        type="button"
+                                        onClick={() =>
+                                          setPlayerPoolMap((prev) => {
+                                            const copy = { ...prev };
+                                            if (active) delete copy[row.registrationId];
+                                            else copy[row.registrationId] = def.id;
+                                            return copy;
+                                          })
+                                        }
+                                        className={`min-h-[30px] rounded-md px-2.5 text-[11px] font-bold ring-1 transition-colors ${
+                                          active
+                                            ? "bg-emerald-600 text-white ring-emerald-700"
+                                            : "bg-slate-50 text-slate-600 ring-slate-200 hover:bg-slate-100"
+                                        }`}
+                                      >
+                                        {def.name || "Pool"}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setPlayerPoolMap({})}
+                      >
+                        Clear Selection
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy === "bulk-pools" || Object.keys(playerPoolMap).length === 0}
+                        onClick={handleBulkAssignPools}
+                      >
+                        {busy === "bulk-pools" ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Layers className="h-3.5 w-3.5" />
+                        )}
+                        Create Pools &amp; Add Players ({Object.keys(playerPoolMap).length})
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+              </CardContent>
+            </Card>
+          ) : null}
+
           {/* Auction Player Pool (Approved Registrations Only) */}
           {activeSession && !creatingNew ? (
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
               {/* Configured Pool */}
               <Card className="xl:col-span-2">
-                <CardHeader>
-                  <CardTitle>Auction Player Pool ({pool.length} lots)</CardTitle>
-                  <CardDescription>
-                    Displays player details, photographs, roles, and individual editable INR base prices.
-                  </CardDescription>
+                <CardHeader className="space-y-3">
+                  <div>
+                    <CardTitle>Auction Player Pool ({filteredPool.length} lots)</CardTitle>
+                    <CardDescription>
+                      Displays player details, photographs, roles, and individual editable INR base prices.
+                    </CardDescription>
+                  </div>
+                  {poolSummaries.length > 1 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setPoolFilter("__ALL__")}
+                        className={`rounded-full px-3 py-1 text-[11px] font-bold ring-1 transition-colors ${
+                          poolFilter === "__ALL__"
+                            ? "bg-[#0a1628] text-white ring-[#0a1628]"
+                            : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        All Pools ({pool.length})
+                      </button>
+                      {poolSummaries.map((ps) => (
+                        <button
+                          key={ps.setName}
+                          type="button"
+                          onClick={() => setPoolFilter(ps.setName)}
+                          className={`rounded-full px-3 py-1 text-[11px] font-bold ring-1 transition-colors ${
+                            poolFilter === ps.setName
+                              ? "bg-emerald-600 text-white ring-emerald-700"
+                              : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"
+                          }`}
+                        >
+                          {ps.setName} ({ps.total})
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </CardHeader>
                 <CardContent>
-                  {pool.length === 0 ? (
+                  {filteredPool.length === 0 ? (
                     <p className="py-8 text-center text-xs text-slate-500">
-                      No players added to this auction pool yet. Add approved players from the right panel.
+                      No players added to this auction pool yet. Use Setup All 3 Pools above or add players from the right panel.
                     </p>
                   ) : (
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                      {pool.map((lot) => (
+                      {filteredPool.map((lot) => (
                         <div
                           key={lot.id}
                           className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/40 p-3.5"
@@ -479,7 +895,7 @@ export function AuctionConfigWorkspace({
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="font-mono text-[10px] font-semibold text-emerald-700">
-                                  Lot #{lot.lotNumber} · {lot.playerCode}
+                                  Lot #{lot.lotNumber} · {lot.setName} · {lot.playerCode}
                                 </span>
                                 <Badge variant={lot.status === "sold" ? "success" : "navy"}>
                                   {lot.status}
@@ -500,7 +916,7 @@ export function AuctionConfigWorkspace({
                             </span>
                           </div>
 
-                          {isTournamentAdmin && lot.status === "pending" ? (
+                          {isTournamentAdmin && (lot.status === "pending" || lot.status === "unsold") ? (
                             <div className="flex items-center gap-1.5">
                               <input
                                 aria-label={`Base price for ${lot.fullName}`}

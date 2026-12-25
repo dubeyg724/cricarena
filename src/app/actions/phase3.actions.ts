@@ -6,6 +6,7 @@ import {
   addSquadMemberSchema,
   adjustTeamPurseSchema,
   assignLeadershipSchema,
+  bulkAssignPoolPlayersSchema,
   createTeamSchema,
   registerTeamForTournamentSchema,
   updatePoolLotSchema,
@@ -202,4 +203,49 @@ export async function removePendingPoolLotAction(auctionPlayerId: string): Promi
   } catch (error) {
     return { success: false, error: friendlyPhase3Error(error) };
   }
+}
+
+export async function bulkAssignPlayersToPoolsAction(
+  input: unknown
+): Promise<ActionResult<{ added: number; skipped: number }>> {
+  const parsed = bulkAssignPoolPlayersSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error: parsed.error.issues[0]?.message ?? "Invalid pool assignment.",
+    };
+  }
+
+  let added = 0;
+  let skipped = 0;
+  let lastError: string | null = null;
+
+  // Insert sequentially so lot_number increments deterministically inside Postgres
+  for (const item of parsed.data.items) {
+    try {
+      await addApprovedPlayerToAuction({
+        auctionSessionId: parsed.data.auctionSessionId,
+        registrationId: item.registrationId,
+        setName: item.setName,
+        basePricePaise: item.basePricePaise,
+      });
+      added += 1;
+    } catch (error) {
+      const msg = friendlyPhase3Error(error);
+      if (msg.toLowerCase().includes("already in this auction")) {
+        skipped += 1;
+      } else {
+        lastError = msg;
+      }
+    }
+  }
+
+  revalidatePath("/auctions");
+  revalidatePath(`/auctions/${parsed.data.auctionSessionId}`);
+
+  if (added === 0 && lastError) {
+    return { success: false, error: lastError };
+  }
+
+  return { success: true, data: { added, skipped } };
 }

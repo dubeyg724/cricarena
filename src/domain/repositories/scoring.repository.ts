@@ -54,6 +54,9 @@ export interface PartnershipDTO {
 
 export interface DeliveryItemDTO {
   id: string;
+  clientEventId?: string | null;
+  pendingSyncStatus?: "PENDING" | "SYNCING" | "SYNCED" | "FAILED";
+  pendingError?: string | null;
   sequenceNo: number;
   overNumber: number;
   ballInOver: number;
@@ -307,7 +310,34 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
     .maybeSingle();
   if (mErr || !m) return null;
 
-  const [teamsRes, membersRes, innRes, batRes, bowlRes, delRes, eventsRes, tournRes] = await Promise.all([
+  let delRows: Array<Record<string, unknown>> = [];
+  const primaryDelRes = await supabase
+    .from("deliveries")
+    .select(
+      "id, match_innings_id, sequence_no, over_number, ball_in_over, bowler_id, striker_id, non_striker_id, is_legal_delivery, is_free_hit, runs_off_bat, extras_runs, total_runs, commentary, is_voided, client_event_id"
+    )
+    .eq("match_id", matchId)
+    .order("sequence_no", { ascending: true });
+
+  // Graceful fallback if migration 00019 hasn't been applied yet
+  if (primaryDelRes.error?.message?.includes("client_event_id")) {
+    const fallbackRes = await supabase
+      .from("deliveries")
+      .select(
+        "id, match_innings_id, sequence_no, over_number, ball_in_over, bowler_id, striker_id, non_striker_id, is_legal_delivery, is_free_hit, runs_off_bat, extras_runs, total_runs, commentary, is_voided"
+      )
+      .eq("match_id", matchId)
+      .order("sequence_no", { ascending: true });
+    delRows = (fallbackRes.data ?? []).map((row) => ({
+      ...(row as unknown as Record<string, unknown>),
+      client_event_id: null,
+    }));
+  } else {
+    delRows = (primaryDelRes.data ?? []) as unknown as Array<Record<string, unknown>>;
+  }
+  const delRes = { data: delRows };
+
+  const [teamsRes, membersRes, innRes, batRes, bowlRes, eventsRes, tournRes] = await Promise.all([
     supabase
       .from("tournament_teams")
       .select("id, teams(name, short_code, logo_url, primary_color)")
@@ -337,13 +367,6 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
         "match_innings_id, player_id, overs_display, legal_balls, maidens, runs_conceded, wickets, wides, no_balls, economy, players(full_name)"
       )
       .eq("match_id", matchId),
-    supabase
-      .from("deliveries")
-      .select(
-        "id, match_innings_id, sequence_no, over_number, ball_in_over, bowler_id, striker_id, non_striker_id, is_legal_delivery, is_free_hit, runs_off_bat, extras_runs, total_runs, commentary, is_voided"
-      )
-      .eq("match_id", matchId)
-      .order("sequence_no", { ascending: true }),
     supabase
       .from("match_events")
       .select("id, event_type, summary, created_at")
@@ -461,6 +484,7 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
       total_runs: number;
       commentary: string | null;
       is_voided: boolean;
+      client_event_id?: string | null;
     }>).filter((d) => d.match_innings_id === inn.id);
 
     // Deterministically derive Fall of Wickets, Partnerships & running delivery scores from active deliveries
@@ -515,6 +539,7 @@ export async function getMatchFullScorecard(matchId: string): Promise<MatchFullS
 
       allDeliveriesAsc.push({
         id: d.id,
+        clientEventId: d.client_event_id ?? null,
         sequenceNo: d.sequence_no,
         overNumber: d.over_number,
         ballInOver: d.ball_in_over,
@@ -758,10 +783,12 @@ export async function recordDeliveryV2(input: {
   assistFielderId?: string | null;
   commentary?: string;
   isFreeHit?: boolean;
+  clientEventId?: string;
+  deviceId?: string;
 }) {
   const supabase = await createServerSupabaseClient();
   if (!supabase) throw new Error("Supabase is not configured.");
-  const { data, error } = await supabase.rpc("record_delivery_v2", {
+  const payload: Record<string, unknown> = {
     p_match_innings_id: input.matchInningsId,
     p_bowler_id: input.bowlerId,
     p_striker_id: input.strikerId,
@@ -774,7 +801,11 @@ export async function recordDeliveryV2(input: {
     p_assist_fielder_id: input.assistFielderId ?? null,
     p_commentary: input.commentary ?? null,
     p_is_free_hit: input.isFreeHit ?? false,
-  });
+  };
+  if (input.clientEventId) payload.p_client_event_id = input.clientEventId;
+  if (input.deviceId) payload.p_device_id = input.deviceId;
+
+  const { data, error } = await supabase.rpc("record_delivery_v2", payload);
   if (error) throw new Error(error.message);
   return data;
 }

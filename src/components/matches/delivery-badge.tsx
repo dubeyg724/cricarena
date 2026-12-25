@@ -29,17 +29,24 @@ export function formatDeliveryChipLabel(d: DeliveryItemDTO): string {
 
 export function getDeliveryToneClass(d: DeliveryItemDTO): string {
   if (d.isVoided) return "bg-slate-100 text-slate-400 line-through ring-1 ring-slate-200";
-  if (d.isWicket) return "bg-rose-600 text-white shadow-sm ring-1 ring-rose-700";
-  if (d.runsOffBat === 6) return "bg-[#0a1628] text-emerald-300 shadow-sm ring-1 ring-emerald-500/40";
-  if (d.runsOffBat === 4) return "bg-emerald-600 text-white shadow-sm ring-1 ring-emerald-700";
+  if (d.pendingSyncStatus === "FAILED") {
+    return "bg-rose-100 text-rose-800 ring-2 ring-dashed ring-rose-500";
+  }
+  const pendingRing =
+    d.pendingSyncStatus === "PENDING" || d.pendingSyncStatus === "SYNCING"
+      ? " ring-2 ring-dashed ring-amber-400"
+      : "";
+  if (d.isWicket) return `bg-rose-600 text-white shadow-sm ring-1 ring-rose-700${pendingRing}`;
+  if (d.runsOffBat === 6) return `bg-[#0a1628] text-emerald-300 shadow-sm ring-1 ring-emerald-500/40${pendingRing}`;
+  if (d.runsOffBat === 4) return `bg-emerald-600 text-white shadow-sm ring-1 ring-emerald-700${pendingRing}`;
   const hasWide = d.extras.some((e) => e.type === "wide");
   const hasNoBall = d.extras.some((e) => e.type === "no_ball");
-  if (hasWide || hasNoBall) return "bg-amber-100 text-amber-900 ring-1 ring-amber-300";
+  if (hasWide || hasNoBall) return `bg-amber-100 text-amber-900 ring-1 ring-amber-300${pendingRing}`;
   if (d.extras.some((e) => e.type === "bye" || e.type === "leg_bye")) {
-    return "bg-sky-100 text-sky-900 ring-1 ring-sky-200";
+    return `bg-sky-100 text-sky-900 ring-1 ring-sky-200${pendingRing}`;
   }
-  if (d.totalRuns === 0) return "bg-slate-100 text-slate-600 ring-1 ring-slate-200";
-  return "bg-white text-slate-900 ring-1 ring-slate-300";
+  if (d.totalRuns === 0) return `bg-slate-100 text-slate-600 ring-1 ring-slate-200${pendingRing}`;
+  return `bg-white text-slate-900 ring-1 ring-slate-300${pendingRing}`;
 }
 
 export function formatCommentaryHeadline(d: DeliveryItemDTO): string {

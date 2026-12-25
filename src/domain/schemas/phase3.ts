@@ -82,3 +82,17 @@ export const updatePoolLotSchema = z.object({
   basePricePaise: paiseSchema,
   setName: z.string().trim().min(1).max(60),
 });
+
+export const bulkAssignPoolPlayersSchema = z.object({
+  auctionSessionId: uuidSchema,
+  items: z
+    .array(
+      z.object({
+        registrationId: uuidSchema,
+        setName: z.string().trim().min(1).max(60),
+        basePricePaise: paiseSchema,
+      })
+    )
+    .min(1, "Assign at least one player to a pool.")
+    .max(200),
+});
