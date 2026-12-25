@@ -141,7 +141,8 @@ export async function POST(
       total_runs: number;
     };
 
-    // If a wicket included an incoming batter and the over didn't end, set crease atomically
+    // If a wicket included an incoming batter, set crease even on the final ball of an over
+    // (keeping current_bowler_id = NULL when the over completed so the next bowler is prompted)
     if (d.dismissalType && d.incomingBatterId && supabase && !alreadyProcessed) {
       const innCheck = await supabase
         .from("match_innings")
@@ -149,31 +150,23 @@ export async function POST(
         .eq("id", d.matchInningsId)
         .maybeSingle();
 
-      const freshBowler = innCheck.data?.current_bowler_id;
+      const freshBowler = innCheck.data?.current_bowler_id ?? null;
       const baseStriker = innCheck.data?.current_striker_id ?? d.strikerId;
       const baseNonStriker = innCheck.data?.current_non_striker_id ?? d.nonStrikerId;
       const dismissedId = d.dismissedPlayerId ?? d.strikerId;
 
-      if (freshBowler) {
-        const replaceAsStriker = d.replaceAsStriker ?? true;
-        const nextStriker = replaceAsStriker
-          ? d.incomingBatterId
-          : dismissedId === baseStriker
-            ? baseNonStriker
-            : baseStriker;
-        const nextNonStriker = replaceAsStriker
-          ? dismissedId === baseNonStriker
-            ? baseStriker
-            : baseNonStriker
-          : d.incomingBatterId;
-        if (nextStriker && nextNonStriker && nextStriker !== nextNonStriker) {
-          await setInningsCreasePlayers({
-            matchInningsId: d.matchInningsId,
-            strikerId: nextStriker,
-            nonStrikerId: nextNonStriker,
-            bowlerId: freshBowler,
-          });
-        }
+      const replaceAsStriker = d.replaceAsStriker ?? true;
+      const survivor = dismissedId === baseStriker ? baseNonStriker : baseStriker;
+      const nextStriker = replaceAsStriker ? d.incomingBatterId : survivor;
+      const nextNonStriker = replaceAsStriker ? survivor : d.incomingBatterId;
+
+      if (nextStriker && nextNonStriker && nextStriker !== nextNonStriker) {
+        await setInningsCreasePlayers({
+          matchInningsId: d.matchInningsId,
+          strikerId: nextStriker,
+          nonStrikerId: nextNonStriker,
+          bowlerId: freshBowler,
+        });
       }
     }
 

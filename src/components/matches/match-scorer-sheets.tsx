@@ -42,6 +42,7 @@ export function PlayerPickerSheet({
   players,
   selectedId,
   disabledIds = [],
+  disabledLabel = "Already selected / out",
   onSelect,
   busy = false,
 }: {
@@ -52,6 +53,7 @@ export function PlayerPickerSheet({
   players: SquadPlayerOption[];
   selectedId: string | null;
   disabledIds?: string[];
+  disabledLabel?: string;
   onSelect: (playerId: string) => void;
   busy?: boolean;
 }) {
@@ -104,7 +106,7 @@ export function PlayerPickerSheet({
                     <p className="truncate text-sm font-semibold">{p.fullName}</p>
                     <p className="font-mono text-[10px] text-slate-500">
                       {p.playerCode}
-                      {isDisabled ? " · Already selected / out" : ""}
+                      {isDisabled ? ` · ${disabledLabel}` : ""}
                     </p>
                   </div>
                   {isSelected ? (
@@ -194,6 +196,8 @@ export function ExtraDeliverySheet({
   const availableIncoming = battingSquad.filter(
     (p) => p.playerId !== strikerId && p.playerId !== nonStrikerId
   );
+  const incomingRequired = isRunOut && availableIncoming.length > 0;
+  const missingIncoming = incomingRequired && !incomingId;
 
   const handleSave = () => {
     const extras: Array<{ type: ExtraType; runs: number }> = [];
@@ -239,7 +243,7 @@ export function ExtraDeliverySheet({
           <Button variant="outline" size="lg" className="h-12" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button size="lg" className="h-12 font-bold" onClick={handleSave} disabled={busy}>
+          <Button size="lg" className="h-12 font-bold" onClick={handleSave} disabled={busy || missingIncoming}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
             Save {titleMap[mode]}
           </Button>
@@ -352,23 +356,35 @@ export function ExtraDeliverySheet({
               </div>
               {availableIncoming.length > 0 ? (
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                    Incoming batter (optional)
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                    Incoming batter <span className="text-rose-600">*</span>
                   </label>
                   <select
+                    required
                     value={incomingId}
                     onChange={(e) => setIncomingId(e.target.value)}
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-xs"
+                    className={`h-11 w-full rounded-xl border bg-white px-3 text-xs ${
+                      missingIncoming ? "border-rose-400 ring-1 ring-rose-200" : "border-slate-200"
+                    }`}
                   >
-                    <option value="">Select later...</option>
+                    <option value="">Select incoming batter...</option>
                     {availableIncoming.map((p) => (
                       <option key={p.playerId} value={p.playerId}>
                         {p.fullName}
                       </option>
                     ))}
                   </select>
+                  {missingIncoming ? (
+                    <p className="mt-1 text-[11px] font-medium text-rose-600">
+                      Incoming batter is required after a wicket.
+                    </p>
+                  ) : null}
                 </div>
-              ) : null}
+              ) : (
+                <p className="rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] text-amber-800">
+                  No remaining batters left in squad (all out / last wicket).
+                </p>
+              )}
               {incomingId ? (
                 <label className="flex items-center gap-2 text-xs text-slate-700">
                   <input
@@ -459,6 +475,8 @@ export function WicketSheet({
       p.playerId !== nonStrikerId &&
       !outPlayerIds.has(p.playerId)
   );
+  const incomingRequired = availableIncoming.length > 0;
+  const missingIncoming = incomingRequired && !incomingId;
 
   return (
     <BottomSheet
@@ -480,8 +498,9 @@ export function WicketSheet({
             variant="danger"
             size="lg"
             className="h-12 font-bold"
-            disabled={busy}
-            onClick={() =>
+            disabled={busy || missingIncoming}
+            onClick={() => {
+              if (missingIncoming) return;
               onSubmit({
                 dismissalType,
                 dismissedPlayerId: dismissedId || strikerId,
@@ -489,8 +508,8 @@ export function WicketSheet({
                 runsOffBat: dismissalType === "run_out" ? runsCompleted : 0,
                 incomingBatterId: incomingId || null,
                 replaceAsStriker,
-              })
-            }
+              });
+            }}
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
             Confirm Wicket
@@ -599,21 +618,37 @@ export function WicketSheet({
 
         {/* Incoming Batter */}
         <div>
-          <label className="mb-1.5 block text-xs font-semibold text-slate-600">
-            Incoming Batter (optional — can also pick next)
+          <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+            Incoming Batter {incomingRequired ? <span className="text-rose-600">*</span> : null}
           </label>
-          <select
-            value={incomingId}
-            onChange={(e) => setIncomingId(e.target.value)}
-            className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm"
-          >
-            <option value="">Select incoming batter...</option>
-            {availableIncoming.map((p) => (
-              <option key={p.playerId} value={p.playerId}>
-                {p.fullName}
-              </option>
-            ))}
-          </select>
+          {availableIncoming.length > 0 ? (
+            <>
+              <select
+                required
+                value={incomingId}
+                onChange={(e) => setIncomingId(e.target.value)}
+                className={`h-11 w-full rounded-xl border bg-white px-3 text-sm ${
+                  missingIncoming ? "border-rose-400 ring-1 ring-rose-200" : "border-slate-300"
+                }`}
+              >
+                <option value="">Select incoming batter...</option>
+                {availableIncoming.map((p) => (
+                  <option key={p.playerId} value={p.playerId}>
+                    {p.fullName}
+                  </option>
+                ))}
+              </select>
+              {missingIncoming ? (
+                <p className="mt-1 text-[11px] font-medium text-rose-600">
+                  Please select the incoming batter before confirming the wicket.
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
+              No remaining batters left in squad (all out / last wicket).
+            </p>
+          )}
 
           {incomingId ? (
             <div className="mt-2 grid grid-cols-2 gap-2">

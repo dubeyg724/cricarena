@@ -169,10 +169,36 @@ export function MatchScorerTab({
   // Local free-hit flag synced cleanly from backend last-ball status
   const isFreeHit = Boolean(activeInn?.lastBallWasNoBall);
 
-  // Resolve current crease players
-  const strikerId = activeInn?.currentStrikerId ?? "";
-  const nonStrikerId = activeInn?.currentNonStrikerId ?? "";
-  const bowlerId = activeInn?.currentBowlerId ?? "";
+  // Local crease override so picking the next bowler (or batter) works INSTANTLY
+  // and is never wiped back to NULL by an in-flight end-of-over delivery sync.
+  const [localCrease, setLocalCrease] = React.useState<{
+    inningsId: string;
+    strikerId?: string;
+    nonStrikerId?: string;
+    bowlerId?: string;
+    needsServerSync: boolean;
+  } | null>(null);
+
+  const activeLocalCrease =
+    localCrease && activeInn && localCrease.inningsId === activeInn.id
+      ? localCrease
+      : null;
+
+  // Resolve current crease players (preferring local override while syncing)
+  const strikerId = activeLocalCrease?.strikerId ?? activeInn?.currentStrikerId ?? "";
+  const nonStrikerId = activeLocalCrease?.nonStrikerId ?? activeInn?.currentNonStrikerId ?? "";
+  const bowlerId = activeLocalCrease?.bowlerId ?? activeInn?.currentBowlerId ?? "";
+
+  // Identify the bowler who just bowled the completed previous over
+  const previousOverBowlerId = React.useMemo(() => {
+    if (!activeInn) return null;
+    const bpo = match.ballsPerOver || 6;
+    if (activeInn.totalLegalBalls <= 0 || activeInn.totalLegalBalls % bpo !== 0) {
+      return null;
+    }
+    const lastActive = activeInn.allDeliveries.find((d) => !d.isVoided);
+    return lastActive?.bowlerId ?? null;
+  }, [activeInn, match.ballsPerOver]);
 
   const needsSetup =
     Boolean(activeInn && activeInn.status !== "completed") &&
@@ -222,6 +248,64 @@ export function MatchScorerTab({
     Boolean(activeInn && activeInn.status === "in_progress") &&
     activeInn!.totalLegalBalls > 0 &&
     !bowlerId;
+
+  // Automatically clear localCrease once pending deliveries finish AND server sync succeeds
+  const flushCreaseRef = React.useRef(false);
+  React.useEffect(() => {
+    if (
+      !activeInn ||
+      !activeLocalCrease ||
+      !activeLocalCrease.needsServerSync ||
+      pendingForActiveInnings.length > 0 ||
+      !isOnline ||
+      flushCreaseRef.current
+    ) {
+      return;
+    }
+    const nextStriker = activeLocalCrease.strikerId ?? activeInn.currentStrikerId ?? "";
+    const nextNonStriker = activeLocalCrease.nonStrikerId ?? activeInn.currentNonStrikerId ?? "";
+    const nextBowler = activeLocalCrease.bowlerId ?? activeInn.currentBowlerId ?? null;
+    if (!nextStriker || !nextNonStriker || nextStriker === nextNonStriker) return;
+
+    flushCreaseRef.current = true;
+    setCreaseAction({
+      matchId: match.id,
+      matchInningsId: activeInn.id,
+      strikerId: nextStriker,
+      nonStrikerId: nextNonStriker,
+      bowlerId: nextBowler,
+    })
+      .then(async (res) => {
+        if (res.success) {
+          await onRefreshState();
+          setLocalCrease((prev) =>
+            prev && prev.inningsId === activeInn.id ? null : prev
+          );
+        }
+      })
+      .finally(() => {
+        flushCreaseRef.current = false;
+      });
+  }, [activeInn, activeLocalCrease, pendingForActiveInnings.length, isOnline, match.id, onRefreshState]);
+
+  // Auto-open bowler picker once when an over completes
+  const prevAwaitingBowlerRef = React.useRef(false);
+  React.useEffect(() => {
+    if (
+      overCompleteAwaitingBowler &&
+      !prevAwaitingBowlerRef.current &&
+      canScore &&
+      !wicketOpen &&
+      !extraSheetMode
+    ) {
+      const t = window.setTimeout(() => {
+        setPickerTarget("bowler");
+      }, 250);
+      prevAwaitingBowlerRef.current = overCompleteAwaitingBowler;
+      return () => window.clearTimeout(t);
+    }
+    prevAwaitingBowlerRef.current = overCompleteAwaitingBowler;
+  }, [overCompleteAwaitingBowler, canScore, wicketOpen, extraSheetMode]);
 
   const rrrText =
     activeInn?.targetRuns != null
@@ -303,6 +387,8 @@ export function MatchScorerTab({
 
   const handleQuickRun = async (runsOffBat: number) => {
     if (!activeInn || !ensureReadyToScore()) return;
+    // Clear local crease override now that this delivery snapshot carries the chosen players
+    setLocalCrease(null);
     // INSTANT 0ms optimistic update -> IndexedDB -> non-blocking background sync
     void onInstantScore(activeInn.id, {
       bowlerId,
@@ -343,6 +429,7 @@ export function MatchScorerTab({
     nextFreeHit: boolean;
   }) => {
     if (!activeInn || !ensureReadyToScore()) return;
+    setLocalCrease(null);
     setExtraSheetMode(null);
     void onInstantScore(activeInn.id, {
       bowlerId,
@@ -377,6 +464,7 @@ export function MatchScorerTab({
     replaceAsStriker: boolean;
   }) => {
     if (!activeInn || !ensureReadyToScore()) return;
+    setLocalCrease(null);
     setWicketOpen(false);
     void onInstantScore(activeInn.id, {
       bowlerId,
@@ -414,35 +502,78 @@ export function MatchScorerTab({
       return;
     }
 
-    const ok = await runServerAction(
-      "crease",
-      () =>
-        setCreaseAction({
+    // Apply IMMEDIATELY so selecting next bowler works instantly (even offline or while ball 0.6 syncs)
+    setLocalCrease({
+      inningsId: activeInn.id,
+      strikerId: nextStriker,
+      nonStrikerId: nextNonStriker,
+      bowlerId: nextBowler,
+      needsServerSync: true,
+    });
+    setPickerTarget(null);
+    setFeedback({
+      type: "ok",
+      msg:
+        target === "bowler"
+          ? `Bowler set to ${bowlingSquad.find((p) => p.playerId === nextBowler)?.fullName ?? "selected bowler"}.`
+          : "Batter updated.",
+    });
+
+    // If queue is clear and online, persist immediately; otherwise the deferred effect
+    // writes setCreaseAction right after the previous over's last ball finishes syncing!
+    if (pendingForActiveInnings.length === 0 && isOnline) {
+      flushCreaseRef.current = true;
+      try {
+        const res = await setCreaseAction({
           matchId: match.id,
           matchInningsId: activeInn.id,
           strikerId: nextStriker,
           nonStrikerId: nextNonStriker,
           bowlerId: nextBowler,
-        }),
-      target === "bowler" ? "Bowler updated." : "Batter updated."
-    );
-    if (ok) setPickerTarget(null);
+        });
+        if (res.success) {
+          await onRefreshState();
+          setLocalCrease((prev) =>
+            prev && prev.inningsId === activeInn.id ? null : prev
+          );
+        } else {
+          setFeedback({ type: "err", msg: res.error ?? "Could not save player selection." });
+        }
+      } finally {
+        flushCreaseRef.current = false;
+      }
+    }
   };
 
   const handleSwapStrike = async () => {
     if (!activeInn || !strikerId || !nonStrikerId || !bowlerId) return;
-    await runServerAction(
-      "swap-strike",
-      () =>
-        setCreaseAction({
-          matchId: match.id,
-          matchInningsId: activeInn.id,
-          strikerId: nonStrikerId,
-          nonStrikerId: strikerId,
-          bowlerId,
-        }),
-      "Strike rotated."
-    );
+    setLocalCrease({
+      inningsId: activeInn.id,
+      strikerId: nonStrikerId,
+      nonStrikerId: strikerId,
+      bowlerId,
+      needsServerSync: true,
+    });
+    setFeedback({ type: "ok", msg: "Strike rotated." });
+    if (pendingForActiveInnings.length === 0 && isOnline) {
+      const ok = await runServerAction(
+        "swap-strike",
+        () =>
+          setCreaseAction({
+            matchId: match.id,
+            matchInningsId: activeInn.id,
+            strikerId: nonStrikerId,
+            nonStrikerId: strikerId,
+            bowlerId,
+          }),
+        "Strike rotated."
+      );
+      if (ok) {
+        setLocalCrease((prev) =>
+          prev && prev.inningsId === activeInn.id ? null : prev
+        );
+      }
+    }
   };
 
   // --- Read-only viewer message ---
@@ -1092,10 +1223,20 @@ export function MatchScorerTab({
       <PlayerPickerSheet
         open={pickerTarget === "bowler"}
         onClose={() => setPickerTarget(null)}
-        title="Select Bowler"
-        subtitle={activeInn.bowlingTeamName}
+        title={overCompleteAwaitingBowler ? "Select Next Over Bowler" : "Select Bowler"}
+        subtitle={
+          overCompleteAwaitingBowler && previousOverBowlerId && bowlingSquad.length > 1
+            ? `${activeInn.bowlingTeamName} · Previous bowler cannot bowl consecutive overs`
+            : activeInn.bowlingTeamName
+        }
         players={bowlingSquad}
         selectedId={bowlerId || null}
+        disabledIds={
+          previousOverBowlerId && bowlingSquad.length > 1
+            ? [previousOverBowlerId]
+            : []
+        }
+        disabledLabel="Bowled previous over"
         busy={busy === "crease"}
         onSelect={(id) => handleSelectCreasePlayer("bowler", id)}
       />

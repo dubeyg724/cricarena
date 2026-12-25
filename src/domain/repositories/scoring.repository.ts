@@ -761,7 +761,7 @@ export async function setInningsCreasePlayers(input: {
   matchInningsId: string;
   strikerId: string;
   nonStrikerId: string;
-  bowlerId: string;
+  bowlerId: string | null;
 }) {
   const supabase = await createServerSupabaseClient();
   if (!supabase) throw new Error("Supabase is not configured.");
@@ -769,7 +769,7 @@ export async function setInningsCreasePlayers(input: {
     p_match_innings_id: input.matchInningsId,
     p_striker_id: input.strikerId,
     p_non_striker_id: input.nonStrikerId,
-    p_bowler_id: input.bowlerId,
+    p_bowler_id: input.bowlerId ?? null,
   });
   if (error) throw new Error(error.message);
 }

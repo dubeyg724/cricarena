@@ -99,8 +99,9 @@ function applySingleDeliveryToInnings(
     nextNonStriker = tmp;
   }
 
-  // Apply explicit incoming batter replacement if provided with wicket and over didn't end
-  if (isWicket && p.incomingBatterId && !overCompleted) {
+  // Apply explicit incoming batter replacement if provided with wicket
+  // (works both mid-over AND on the last ball of an over after over-end rotation!)
+  if (isWicket && p.incomingBatterId) {
     const dismissedId = p.dismissedPlayerId ?? p.strikerId;
     const replaceAsStriker = p.replaceAsStriker ?? true;
     const survivor =
