@@ -46,6 +46,27 @@ interface AuctionConfigWorkspaceProps {
   isTournamentAdmin: boolean;
 }
 
+function buildConfigDraft(
+  session: AuctionSessionWithConfig | null,
+  teams: TournamentTeamSummary[]
+) {
+  const validTeamIds = new Set(teams.map((t) => t.id));
+  const sessionTeamIds = (session?.participatingTeamIds ?? []).filter((id) => validTeamIds.has(id));
+  return {
+    name: session?.name ?? "",
+    description: session?.description ?? "",
+    scheduledStartAt: session?.scheduledStartAt ? session.scheduledStartAt.slice(0, 16) : "",
+    initialPurseINR: String((session?.initialPursePaise ?? 1000000000) / 100),
+    fixedIncrementINR: String((session?.fixedBidIncrementPaise ?? 2500000) / 100),
+    minSquadSize: session?.minSquadSize ?? 11,
+    maxSquadSize: session?.maxSquadSize ?? 18,
+    timerSeconds: session?.timerSeconds ?? 60,
+    antiSnipeExtendSeconds: session?.antiSnipeExtendSeconds ?? 60,
+    participatingTeamIds:
+      session && sessionTeamIds.length > 0 ? sessionTeamIds : teams.map((t) => t.id),
+  };
+}
+
 export function AuctionConfigWorkspace({
   tournaments,
   selectedTournamentId,
@@ -57,29 +78,29 @@ export function AuctionConfigWorkspace({
   isTournamentAdmin,
 }: AuctionConfigWorkspaceProps) {
   const router = useRouter();
-  const activeSession = sessions.find((s) => s.id === selectedSessionId) ?? null;
+  const activeSession = React.useMemo(
+    () => sessions.find((s) => s.id === selectedSessionId) ?? null,
+    [sessions, selectedSessionId]
+  );
 
   const [busy, setBusy] = React.useState<string | null>(null);
   const [feedback, setFeedback] = React.useState<{ type: "ok" | "err"; msg: string } | null>(null);
   const [creatingNew, setCreatingNew] = React.useState(sessions.length === 0);
 
-  const [cfg, setCfg] = React.useState({
-    name: activeSession?.name ?? "",
-    description: activeSession?.description ?? "",
-    scheduledStartAt: activeSession?.scheduledStartAt
-      ? activeSession.scheduledStartAt.slice(0, 16)
-      : "",
-    initialPurseINR: String((activeSession?.initialPursePaise ?? 1000000000) / 100),
-    fixedIncrementINR: String((activeSession?.fixedBidIncrementPaise ?? 2500000) / 100),
-    minSquadSize: activeSession?.minSquadSize ?? 11,
-    maxSquadSize: activeSession?.maxSquadSize ?? 18,
-    timerSeconds: activeSession?.timerSeconds ?? 60,
-    antiSnipeExtendSeconds: activeSession?.antiSnipeExtendSeconds ?? 60,
-    participatingTeamIds:
-      activeSession?.participatingTeamIds && activeSession.participatingTeamIds.length > 0
-        ? activeSession.participatingTeamIds
-        : teams.map((t) => t.id),
-  });
+  const [cfg, setCfg] = React.useState(() => buildConfigDraft(activeSession, teams));
+  const lastSavedIdRef = React.useRef<string | null>(null);
+
+  // Keep draft form & mode synced when switching tournaments or sessions
+  React.useEffect(() => {
+    const shouldCreate = !activeSession;
+    setCreatingNew(shouldCreate);
+    setCfg(buildConfigDraft(activeSession, teams));
+    if (lastSavedIdRef.current && lastSavedIdRef.current === selectedSessionId) {
+      lastSavedIdRef.current = null;
+      return;
+    }
+    setFeedback(null);
+  }, [selectedTournamentId, selectedSessionId, activeSession, teams]);
 
   const [lotPriceDraft, setLotPriceDraft] = React.useState<Record<string, string>>({});
   const [lotSetDraft, setLotSetDraft] = React.useState<Record<string, string>>({});
@@ -101,6 +122,8 @@ export function AuctionConfigWorkspace({
     try {
       const initialPursePaise = parseINRToPaise(cfg.initialPurseINR);
       const fixedBidIncrementPaise = parseINRToPaise(cfg.fixedIncrementINR);
+      const validTeamIds = new Set(teams.map((t) => t.id));
+      const cleanTeamIds = cfg.participatingTeamIds.filter((id) => validTeamIds.has(id));
       setBusy("cfg");
       const res = await upsertAuctionConfigAction({
         auctionSessionId: creatingNew ? null : activeSession?.id ?? null,
@@ -114,16 +137,28 @@ export function AuctionConfigWorkspace({
         maxSquadSize: Number(cfg.maxSquadSize),
         timerSeconds: Number(cfg.timerSeconds),
         antiSnipeExtendSeconds: Number(cfg.antiSnipeExtendSeconds),
-        participatingTeamIds: cfg.participatingTeamIds,
+        participatingTeamIds: cleanTeamIds,
       });
       setBusy(null);
       if (!res.success) {
         setFeedback({ type: "err", msg: res.error ?? "Failed to save configuration." });
         return;
       }
+      const savedId = res.data?.id;
+      const wasCreating = creatingNew;
       setCreatingNew(false);
-      setFeedback({ type: "ok", msg: "Auction session configuration saved (integer paise)." });
-      router.refresh();
+      setFeedback({
+        type: "ok",
+        msg: wasCreating
+          ? "New auction session created! Add players to the pool or enter the live room."
+          : "Auction session configuration saved.",
+      });
+      if (savedId && savedId !== selectedSessionId) {
+        lastSavedIdRef.current = savedId;
+        router.push(`/auctions?tournament=${selectedTournamentId}&session=${savedId}`);
+      } else {
+        router.refresh();
+      }
     } catch (err) {
       setBusy(null);
       setFeedback({ type: "err", msg: err instanceof Error ? err.message : "Invalid INR amount." });
@@ -367,16 +402,31 @@ export function AuctionConfigWorkspace({
                 </div>
 
                 {isTournamentAdmin ? (
-                  <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
-                    {creatingNew && activeSession ? (
-                      <Button type="button" variant="outline" size="sm" onClick={() => setCreatingNew(false)}>
-                        Cancel
-                      </Button>
+                  <div className="space-y-2 border-t border-slate-100 pt-3">
+                    {feedback?.type === "err" ? (
+                      <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                        {feedback.msg}
+                      </p>
                     ) : null}
-                    <Button type="submit" size="sm" disabled={busy === "cfg"}>
-                      {busy === "cfg" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-                      Save Configuration
-                    </Button>
+                    <div className="flex justify-end gap-2">
+                      {creatingNew && activeSession ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setCreatingNew(false);
+                            setCfg(buildConfigDraft(activeSession, teams));
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                      ) : null}
+                      <Button type="submit" size="sm" disabled={busy === "cfg"}>
+                        {busy === "cfg" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : creatingNew ? <Plus className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
+                        {creatingNew ? "Create Auction Session" : "Save Configuration"}
+                      </Button>
+                    </div>
                   </div>
                 ) : null}
               </form>

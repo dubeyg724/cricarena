@@ -241,16 +241,25 @@ export async function upsertAuctionConfiguration(input: {
   timerSeconds: number;
   antiSnipeExtendSeconds: number;
   participatingTeamIds: string[];
-}) {
+}): Promise<{ id: string }> {
   const supabase = await createServerSupabaseClient();
   if (!supabase) throw new Error("Supabase is not configured.");
+
+  let scheduledIso: string | null = null;
+  if (input.scheduledStartAt) {
+    const parsedDate = new Date(input.scheduledStartAt);
+    if (Number.isNaN(parsedDate.getTime())) {
+      throw new Error("Enter a valid scheduled start date and time.");
+    }
+    scheduledIso = parsedDate.toISOString();
+  }
 
   const { data, error } = await supabase.rpc("upsert_auction_configuration", {
     p_auction_session_id: input.auctionSessionId ?? null,
     p_tournament_id: input.tournamentId,
     p_name: input.name,
     p_description: input.description || null,
-    p_scheduled_start_at: input.scheduledStartAt ? new Date(input.scheduledStartAt).toISOString() : null,
+    p_scheduled_start_at: scheduledIso,
     p_initial_purse_paise: input.initialPursePaise,
     p_fixed_bid_increment_paise: input.fixedBidIncrementPaise,
     p_min_squad_size: input.minSquadSize,
@@ -261,7 +270,9 @@ export async function upsertAuctionConfiguration(input: {
   });
 
   if (error) throw new Error(error.message);
-  return data;
+  const row = data as { id?: string } | null;
+  if (!row?.id) throw new Error("Auction session was saved but no session ID was returned.");
+  return { id: row.id };
 }
 
 export async function addApprovedPlayerToAuction(input: {

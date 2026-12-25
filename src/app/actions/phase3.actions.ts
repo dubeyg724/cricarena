@@ -45,6 +45,12 @@ function friendlyPhase3Error(error: unknown): string {
   if (msg.includes("auction_bids_auction_player_id_fkey")) {
     return "This lot has existing bid history and cannot be hard-deleted. Apply migration 00017 so it can be withdrawn safely while preserving bid history.";
   }
+  if (msg.includes("do not belong to this tournament") || msg.includes("does not belong to tournament")) {
+    return "One or more selected teams do not belong to the current tournament. Refresh the page and re-select participating teams.";
+  }
+  if (msg.includes("server_updated_at") || msg.includes("current_bid_ends_at")) {
+    return "Database schema is out of date. Run migration 00016_realtime_auction_60s_timer.sql in Supabase SQL Editor and retry.";
+  }
   return msg;
 }
 
@@ -152,13 +158,13 @@ export async function assignLeadershipAction(input: unknown): Promise<ActionResu
   }
 }
 
-export async function upsertAuctionConfigAction(input: unknown): Promise<ActionResult> {
+export async function upsertAuctionConfigAction(input: unknown): Promise<ActionResult<{ id: string }>> {
   const parsed = upsertAuctionConfigSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid auction configuration." };
   try {
-    await upsertAuctionConfiguration(parsed.data);
+    const saved = await upsertAuctionConfiguration(parsed.data);
     revalidatePath("/auctions");
-    return { success: true };
+    return { success: true, data: saved };
   } catch (error) {
     return { success: false, error: friendlyPhase3Error(error) };
   }
